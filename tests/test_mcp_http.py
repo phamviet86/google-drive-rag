@@ -17,11 +17,19 @@ import anyio
 import pytest
 from helpers import FakeDrive, make_service
 
+from gdrive_rag.api_keys import KeyStore
 from gdrive_rag.server import MAX_WIRE_CHARS, SyncLoop, create_app
 from gdrive_rag.service import Service
 
 ROOT = "folderAAAAAAAAAAAA"
 SUB = "folderThang3000000"
+KEYS: dict[str, str] = {}  # server URL -> a valid client key, sent by `call`
+
+
+def add_key(url: str, data_dir: Path) -> str:
+    """Create a client key in ``data_dir`` and make `call` send it to ``url``."""
+    KEYS[url] = KeyStore(data_dir).create(f"t{len(KEYS)}-{free_port()}").full
+    return KEYS[url]
 
 
 def free_port() -> int:
@@ -65,17 +73,31 @@ def serve(service: Service) -> Iterator[tuple[str, Service]]:
     while not server.started and time.time() < deadline:
         time.sleep(0.05)
     assert server.started
-    yield f"http://127.0.0.1:{port}", service
+    url = f"http://127.0.0.1:{port}"
+    add_key(url, service.settings.data_dir)
+    yield url, service
     loop.close()
     server.should_exit = True
     thread.join(timeout=10)
 
 
-def call(url: str, name: str, arguments: dict[str, Any] | None = None) -> Any:
+def call(
+    url: str, name: str, arguments: dict[str, Any] | None = None, key: str | None = None
+) -> Any:
+    """One MCP call through the SDK client, sending ``Authorization: Bearer`` with ``key`` or the
+    key registered for ``url``."""
     from mcp.client import Client
+    from mcp.client.streamable_http import streamable_http_client
+    from mcp.shared._httpx_utils import create_mcp_http_client
+
+    token = key or KEYS[url]
 
     async def run() -> Any:
-        async with Client(f"{url}/mcp") as client:
+        headers = {"Authorization": f"Bearer {token}"}
+        async with (
+            create_mcp_http_client(headers=headers) as http,
+            Client(streamable_http_client(f"{url}/mcp", http_client=http)) as client,
+        ):
             if name == "tools/list":
                 return await client.list_tools()
             return await client.call_tool(name, arguments or {})

@@ -1,7 +1,10 @@
+# Fixed project name, so container, network and volume names do not depend on the folder name.
+name: mcp-gdrive-rag
+
 services:
   gdrive-rag:
     build: .
-    image: google-drive-rag:local
+    image: mcp-gdrive-rag:local
     restart: unless-stopped
     init: true  # reaps LibreOffice child processes and forwards stop signals
     # Memory ceiling: an unusually large file can then only restart this service, not exhaust the
@@ -25,3 +28,6 @@ services:
 
 volumes:
   gdrive-rag-data:
+    # The volume name from before the project was renamed to mcp-gdrive-rag, kept so the
+    # existing index is reused. Never change it: a new name means an empty index.
+    name: google-drive-rag_gdrive-rag-data

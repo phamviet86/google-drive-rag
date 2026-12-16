@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-google-drive-rag is a single-process RAG service over Google Drive: a standard MCP server (Streamable HTTP at `/mcp`, plus `/healthz`) that serves any MCP client (Claude Code, OpenAI Codex, Google Antigravity, others) and a background sync loop, packaged as one Docker container. The README section "Kết nối với agent" holds the setup for each client; keep it agent-neutral. The owner is not a programmer and reads Vietnamese; `README.md` is their install guide and must stay in Vietnamese.
+mcp-gdrive-rag is a single-process RAG service over Google Drive: a standard MCP server (Streamable HTTP at `/mcp` behind client API keys, plus `/healthz`) that serves any MCP client (Claude Code, OpenAI Codex, Google Antigravity, others) and a background sync loop, packaged as one Docker container. The README section "Kết nối với agent" holds the setup for each client; keep it agent-neutral. The owner is not a programmer and reads Vietnamese; `README.md` is their install guide and must stay in Vietnamese.
 
 ## Commands
 
@@ -28,6 +28,8 @@ Run all four before calling a change done:
 - `mypy` is strict over `gdrive_rag`; ruff line length is 100.
 - Run the server locally against a throwaway data dir, never a real one: `.venv/bin/gdrive-rag --data-dir /tmp/gdr serve --port 18765`, then `curl http://127.0.0.1:18765/healthz`.
 - Docker: `docker compose up -d --build`; the CLI runs inside the container as `docker compose exec gdrive-rag gdrive-rag <command>`.
+- Direct mode (no Docker, README "Cách chạy thứ hai"): venv + the Dockerfile's apt packages, `deploy/mcp-gdrive-rag.service` as a systemd user unit (`%h/mcp-gdrive-rag`, data dir `%h/.gdrive-rag`, optional `~/.config/mcp-gdrive-rag/service.env`), bound to `127.0.0.1:8765`. It does not share the index or keys with the Docker volume.
+- Local smoke test of the key guard: `gdrive-rag --data-dir /tmp/gdr key create --name t` in another shell while `serve` runs; `/mcp` answers 401 before, 200 with `Authorization: Bearer <key>` after, without a restart.
 
 ## Architecture
 
@@ -91,7 +93,13 @@ cli.py / server.py  →  service.Service  →  drive.py (DriveBackend protocol, 
   - Changing Google access does not start a sync, because an account without access to a source root would empty it. `add_source` queues a sync.
   - The CLI admin commands apply the same `Admin` methods and precedence: `source add/remove/rules`, `auth google/remove`, `embedding set/remove`, `config import-env`.
   - Do not add more admin tools without the owner's approval.
-- The server is stateless JSON-response Streamable HTTP with DNS-rebinding protection allowing only `127.0.0.1`, `localhost` and `[::1]` hosts (extend with `GDRAG_ALLOWED_HOSTS`). In Docker it listens on `0.0.0.0`; compose publishes only `127.0.0.1:8765`.
+- The server is stateless JSON-response Streamable HTTP with DNS-rebinding protection allowing only `127.0.0.1`, `localhost` and `[::1]` hosts with any port (`server.transport_security`). `GDRAG_ALLOWED_HOSTS` adds entries, lowercased: `name` matches exactly that Host with no port (a tunnel or proxy host), `name:*` that host with any port; each extra entry also allows its `http://` and `https://` origin. In Docker it listens on `0.0.0.0`; compose publishes only `127.0.0.1:8765`. Plain HTTP only: TLS, domains and tunnels are the host's job.
+- Client API keys (`api_keys.py`, behaviour ported from mcp-agent-gateway's client keys, written anew; no principals, scopes or audit). `create_app` wraps the SDK app in `server.KeyGuard`, a pure ASGI middleware; lifespan passes through. Order: `/healthz` untouched (Docker `HEALTHCHECK`); Host/Origin through the SDK's own `TransportSecurityMiddleware.validate_request` (421 / 403) before any key check; `key`, `token`, `api_key` or `access_token` in the query string → 400 (not counted, no `WWW-Authenticate`); then `KeyVerifier.verify` in a worker thread.
+  - Key `gdr_<8 hex id>_<token_urlsafe(32)>`, parsed with `split("_", 2)`. `Authorization: Bearer` only; lookup by id; `hmac.compare_digest` of SHA-256 hex digests, against `DUMMY_DIGEST` for unknown ids and malformed values. Every failure is one generic 401 with `WWW-Authenticate: Bearer realm="mcp", error="invalid_token"` (no header at all: `Bearer realm="mcp"`). No key configured means every `/mcp` call is 401 (fail closed); `serve` logs one line saying how to create one.
+  - `FailedAttemptLimiter` (in memory): more than 5 failures per key id in 60 s → 429 with `Retry-After` 1, 2, 4 … capped at 300; more than 30 unknown or malformed in 60 s → 429 `Retry-After: 60`; a success resets that key id. A key file that cannot be read → 503 `Retry-After: 5`.
+  - `last_used_at` is written at most once per key per 60 s per process; a failed write only logs.
+  - `RedactSecrets` (installed by `serve` on the root and uvicorn handlers) rewrites `gdr_…` values and text after `Bearer ` in log records. Never log the `Authorization` header.
+  - No MCP tool manages keys; CLI only: `key create --name <name>` (name `^[a-z0-9][a-z0-9-]{0,39}$`, unique among active keys; exit 1 on a duplicate), `key list [--all] [--json]` (never the secret or digest), `key revoke <gdr_id|id|name>` (exit 3 when nothing active matches).
 
 ## Config and secrets
 
@@ -106,7 +114,8 @@ cli.py / server.py  →  service.Service  →  drive.py (DriveBackend protocol, 
   - `sync_status.settings_from` shows `environment (GDRAG_…)`, `stored` or `default` per field, never the value.
 - Data dir: `--data-dir`, `GDRAG_DATA_DIR`, else `~/.gdrive-rag`; `/data` in Docker.
 - Google files live in `<data_dir>/google/` with mode 0600, written by `config.write_private`. OAuth uses a paste-back flow (`auth.oauth_sign_in`).
-- Never print, log or commit API keys, tokens, or credential file contents; `Settings.public()` is the only settings view for output. Tests use fakes only, never real Google or OpenRouter.
+- Client API keys live in `<data_dir>/api_keys.json` (mode 0600, `config.write_private`, changed only under an `flock` on `<data_dir>/.api_keys.lock`): id, name, SHA-256 of the secret, `created_at`, `last_used_at`, `revoked_at`. Never in `config.json`, the environment or SQLite (no migration). `KeyStore` re-reads the file when its stat (mtime, size, inode) changes, so CLI changes apply to a running server.
+- Never print, log or commit API keys, tokens, or credential file contents; `Settings.public()` is the only settings view for output. The one exception: `gdrive-rag key create` prints the new client key once, on stdout. Tests use fakes only, never real Google or OpenRouter.
 
 ## Origin
 

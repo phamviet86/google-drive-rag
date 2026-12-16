@@ -45,10 +45,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: docker build -t google-drive-rag:ci .
+      - run: docker build -t mcp-gdrive-rag:ci .
       - name: Start the container and check it answers
         run: |
-          docker run -d --name gdrag -p 127.0.0.1:8765:8765 google-drive-rag:ci
+          docker run -d --name gdrag -p 127.0.0.1:8765:8765 mcp-gdrive-rag:ci
           for attempt in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:8765/healthz; then exit 0; fi
             sleep 2
