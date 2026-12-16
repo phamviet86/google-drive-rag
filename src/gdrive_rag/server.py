@@ -913,6 +913,9 @@ def serve(data_dir: str | None, host: str, port: int) -> None:
     service = Service(lambda: load_settings(data_dir))
     loop = SyncLoop(service)  # applies GDRAG_GOOGLE_CREDENTIALS / GDRAG_DRIVE_LINKS first
     loop.start()
+    local = service.local_state()
+    if local["configured"] and not local["ok"]:  # e.g. a refused (nested) root; no path shown
+        log.warning("local folder sources are not available: %s", local["error"])
     admin = Admin(service, secrets_dir_from_env()) if admin_tools_enabled() else None
     if admin is not None:
         log.warning("admin MCP tools are enabled (%s)", "GDRAG_ADMIN_TOOLS")

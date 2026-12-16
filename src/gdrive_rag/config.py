@@ -11,6 +11,7 @@ import fcntl
 import json
 import os
 import re
+import sys
 import tempfile
 from collections.abc import Iterator
 from dataclasses import asdict, dataclass, replace
@@ -141,13 +142,51 @@ class Settings:
         }
 
 
+APP_NAME = "mcp-gdrive-rag"
+
+
+def _xdg_dir(variable: str, *default: str) -> Path:
+    """``$<variable>/mcp-gdrive-rag``; ``~/<default>`` when the variable is unset, empty or
+    relative (the XDG base directory rule)."""
+    xdg = os.environ.get(variable, "")
+    base = Path(xdg) if xdg and Path(xdg).is_absolute() else Path.home().joinpath(*default)
+    return (base / APP_NAME).resolve()
+
+
+def default_data_dir() -> Path:
+    """``$XDG_DATA_HOME/mcp-gdrive-rag``, default ``~/.local/share/mcp-gdrive-rag``."""
+    return _xdg_dir("XDG_DATA_HOME", ".local", "share")
+
+
+def config_dir() -> Path:
+    """``$XDG_CONFIG_HOME/mcp-gdrive-rag``, default ``~/.config/mcp-gdrive-rag``: the direct
+    install's ``service.env`` and ``secrets/``. The app never writes it."""
+    return _xdg_dir("XDG_CONFIG_HOME", ".config")
+
+
+def state_dir() -> Path:
+    """``$XDG_STATE_HOME/mcp-gdrive-rag``, default ``~/.local/state/mcp-gdrive-rag``. The app
+    writes no file logs or caches, so it stays empty; named only so no local root nests in it."""
+    return _xdg_dir("XDG_STATE_HOME", ".local", "state")
+
+
+def runtime_dirs() -> list[Path]:
+    """The direct install's runtime folder ``~/.mcp-gdrive-rag`` and, when the interpreter runs
+    from a virtual environment, that environment (``sys.prefix``)."""
+    folders = [(Path.home() / f".{APP_NAME}").resolve()]
+    if sys.prefix != sys.base_prefix:
+        folders.append(Path(sys.prefix).resolve())
+    return folders
+
+
 def resolve_data_dir(value: str | Path | None = None) -> Path:
+    """``--data-dir``, then ``GDRAG_DATA_DIR``, else ``default_data_dir()``."""
     if value:
         return Path(value).expanduser().resolve()
     env = os.environ.get("GDRAG_DATA_DIR")
     if env:
         return Path(env).expanduser().resolve()
-    return (Path.home() / ".gdrive-rag").resolve()
+    return default_data_dir()
 
 
 def load_settings(data_dir: str | Path | None = None, *, use_env: bool = True) -> Settings:

@@ -7,6 +7,7 @@ import json
 import os
 import unicodedata
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import anyio
@@ -17,7 +18,13 @@ from gdrive_rag.admin import ADMIN_ENV, Admin, AdminRefused
 from gdrive_rag.cli import main
 from gdrive_rag.config import load_settings
 from gdrive_rag.drive import Download, DriveDownloadError, DriveItem, DriveSourceError
-from gdrive_rag.local import LocalBackend, local_mime
+from gdrive_rag.local import (
+    ROOT_NESTED,
+    SOURCE_NESTED,
+    LocalBackend,
+    default_local_backend,
+    local_mime,
+)
 from gdrive_rag.service import Service
 
 DRIVE_ROOT = "folderDriveRoot000"
@@ -431,30 +438,92 @@ SERVICE_ACCOUNT = (
 )
 
 
-def test_secrets_and_data_folders_under_the_root_are_never_indexed(
+def test_root_holding_the_data_or_secrets_folder_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = tmp_path / "home"  # the owner mounted their whole home folder as /local
+    """No nesting (layout v2): a root that holds the data or secrets folder is refused outright,
+    so credentials can never become searchable; the error never names a path."""
+    root = tmp_path / "docs"
     write(root / "project" / "secrets" / "sa.json", SERVICE_ACCOUNT)
     write(root / "Documents" / "x.txt", "tài liệu thường")
     monkeypatch.setenv("GDRAG_SECRETS_DIR", str(root / "project" / "secrets"))
-    service = make_service(root / "gdrive-data", local_root=root)  # the data folder is inside too
-    [added] = service.add_sources(["local:."])
-    assert added["ok"]
-    for hidden in ("local:project/secrets", "local:project/secrets/sa.json", "local:gdrive-data"):
-        [refused] = service.add_sources([hidden])
-        assert not refused["ok"] and "inside the local folder" in refused["error"]
+    for data in (tmp_path / "data", root / "gdrive-data"):  # secrets inside; then data too
+        service = make_service(data, local_root=root)
+        for value in ("local:.", "local:Documents", str(root / "Documents" / "x.txt")):
+            [refused] = service.add_sources([value])
+            assert not refused["ok"] and refused["error"] == ROOT_NESTED
+        state = service.status()["local_folder"]
+        assert state == {"configured": True, "ok": False, "error": ROOT_NESTED}
+        assert str(tmp_path) not in json.dumps(state)
+    monkeypatch.delenv("GDRAG_SECRETS_DIR")
+    service = make_service(root / "gdrive-data", local_root=root)  # the data folder alone
+    [refused] = service.add_sources(["local:Documents"])
+    assert refused["error"] == ROOT_NESTED
+
+
+def test_root_that_is_slash_home_or_inside_own_folders_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    for name in ("XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "GDRAG_SECRETS_DIR"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HOME", str(home))
+    data = write(tmp_path / "data" / "index.txt", "x").parent
+    docs = write(tmp_path / "docs" / "a.txt", "plain").parent
+    own = [
+        home / ".config" / "mcp-gdrive-rag" / "secrets",  # config folder
+        home / ".local" / "state" / "mcp-gdrive-rag" / "logs",  # state folder
+        home / ".mcp-gdrive-rag" / ".venv",  # runtime folder
+        data / "google",  # data folder
+    ]
+    refused = [Path("/"), home, *own, tmp_path / "data"]
+    write(home / "notes.txt", "home note")
+    for folder in own:
+        write(folder / "f.txt", "inside an own folder")
+    link = tmp_path / "link-to-home"
+    link.symlink_to(home)  # real paths are compared: a link to home is home
+    for root in [*refused, link]:
+        backend = default_local_backend(SimpleNamespace(local_root=root, data_dir=data))
+        with pytest.raises(DriveSourceError) as caught:
+            backend.check()
+        assert str(caught.value) == ROOT_NESTED
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(docs))  # the config folder would be docs/mcp-…
+    backend = default_local_backend(SimpleNamespace(local_root=docs, data_dir=data))
+    with pytest.raises(DriveSourceError, match="refused"):  # holds a folder that may not exist
+        backend.check()
+    monkeypatch.delenv("XDG_CONFIG_HOME")
+    backend = default_local_backend(SimpleNamespace(local_root=docs, data_dir=data))
+    backend.check()  # an ordinary documents folder (the Docker /local) is fine
+    assert backend.parse("local:a.txt") == "local:a.txt"
+
+
+def test_source_that_is_the_home_folder_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "srv"
+    write(root / "user" / "notes" / "a.txt", "note")
+    monkeypatch.setenv("HOME", str(root / "user"))
+    backend = LocalBackend(root)
+    for value in ("local:user", str(root / "user")):
+        with pytest.raises(ValueError) as caught:
+            backend.parse(value)
+        assert str(caught.value) == SOURCE_NESTED and str(tmp_path) not in str(caught.value)
+    assert backend.parse("local:user/notes") == "local:user/notes"
+
+
+def test_root_refused_later_deletes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, service = local_service(tmp_path)
+    service.add_sources(["local:."])
+    service.sync()
+    before = names(service, "hợp đồng")
+    assert before
+    monkeypatch.setenv("GDRAG_SECRETS_DIR", str(root / "hop-dong"))  # now nested
     report = service.sync()
-    assert report["failed"] == 0
-    assert names(service, "private_key service_account") == set()
-    assert names(service, "thường") == {"x.txt"}
-    with service.db.read() as connection:
-        paths = {r[0] for r in connection.execute("SELECT path FROM documents")}
-        skipped = {r[0]: r[1] for r in connection.execute("SELECT path, reason FROM skipped_files")}
-    assert paths == {"Documents/x.txt"}
-    assert skipped["project/secrets"].startswith("protected folder")
-    assert "gdrive-data" in skipped  # one row per protected folder, never its files
-    assert not any("sa.json" in path or "private" in reason for path, reason in skipped.items())
+    assert names(service, "hợp đồng") == before
+    assert service.status()["local_folder"]["error"] == ROOT_NESTED
+    assert report["sources"][0]["error"] == ROOT_NESTED
 
 
 def test_protected_folder_is_matched_by_device_and_inode(tmp_path: Path) -> None:

@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from gdrive_rag.cli import main
-from gdrive_rag.config import load_settings
+from gdrive_rag.config import load_settings, resolve_data_dir
 
 FAKE_KEY = {
     "type": "service_account",
@@ -144,3 +144,32 @@ def test_read_command_with_source(
     assert output == {"ok": False, "error": "document fileOnlyA0000000 is not in source Hai"}
     assert main(["--json", "read", "fileOnlyA0000000", "--source", "9"]) == 2
     assert "unknown source" in capsys.readouterr().out
+
+
+def test_default_data_dir_follows_xdg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    assert resolve_data_dir() == (home / ".local/share/mcp-gdrive-rag").resolve()
+    monkeypatch.setenv("XDG_DATA_HOME", "")
+    assert resolve_data_dir() == (home / ".local/share/mcp-gdrive-rag").resolve()
+    monkeypatch.setenv("XDG_DATA_HOME", "relative/data")  # not absolute: ignored per XDG
+    assert resolve_data_dir() == (home / ".local/share/mcp-gdrive-rag").resolve()
+    xdg = tmp_path / "xdg-data"
+    monkeypatch.setenv("XDG_DATA_HOME", str(xdg))
+    assert resolve_data_dir() == (xdg / "mcp-gdrive-rag").resolve()
+    monkeypatch.setenv("GDRAG_DATA_DIR", str(tmp_path / "env"))
+    assert resolve_data_dir() == (tmp_path / "env").resolve()
+    assert resolve_data_dir(tmp_path / "flag") == (tmp_path / "flag").resolve()
+
+
+def test_cli_uses_xdg_default_without_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    assert main(["key", "create", "--name", "t"]) == 0
+    capsys.readouterr()
+    assert (home / ".local/share/mcp-gdrive-rag/api_keys.json").is_file()
+    assert not (home / ".gdrive-rag").exists()
