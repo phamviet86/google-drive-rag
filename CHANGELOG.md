@@ -4,7 +4,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## [Unreleased]
 
-Tóm tắt: GitHub tự tạo release khi một số phiên bản mới vào `main` và CI đạt. Không đổi cách dịch vụ chạy.
+Tóm tắt: dự án đổi tên từ google-drive-rag thành mcp-gdrive-rag. Bản cài cũ cần làm một bước khi cập nhật: dừng container cũ bằng `sudo docker compose -p google-drive-rag down` (không thêm `-v`), rồi `sudo docker compose up -d --build` như thường lệ (xem README, phần "Cập nhật từ bản cài cũ tên google-drive-rag"). Chỉ mục được giữ nguyên, không đọc lại tệp và không tính lại dữ liệu ý nghĩa. GitHub cũng tự tạo release khi một số phiên bản mới vào `main` và CI đạt.
 
 ### Added
 
@@ -13,6 +13,7 @@ Tóm tắt: GitHub tự tạo release khi một số phiên bản mới vào `ma
 ### Changed
 
 - README: the Codex setup is confirmed working on the VPS.
+- Project renamed from `google-drive-rag` to `mcp-gdrive-rag`: package name, MCP server name (`initialize` `serverInfo.name`), Docker image (`mcp-gdrive-rag:local`), and the README paths and suggested MCP client registration name. The CLI `gdrive-rag`, the module `gdrive_rag`, the compose service `gdrive-rag`, the data dir and the `GDRAG_*` variables are unchanged. `docker-compose.yml` now sets the project name (`name: mcp-gdrive-rag`, so names no longer depend on the folder) and pins the data volume to its old name `google-drive-rag_gdrive-rag-data`, so an existing index is reused (Compose prints a warning that the volume was created for project `google-drive-rag`; it is harmless). Upgrading an old install needs one step first: `docker compose -p google-drive-rag down` (without `-v`) frees port 8765 held by the old container. README has a new section for it.
 
 ## [0.5.0] - 2026-11-21
 

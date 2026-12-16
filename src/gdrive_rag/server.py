@@ -275,7 +275,7 @@ ADMIN_RULE = (
 def create_server(service: Service, admin: Admin | None = None) -> Any:
     instructions = INSTRUCTIONS + (ADMIN_INSTRUCTIONS if admin is not None else "")
     server = MCPServer(
-        "google-drive-rag", version=__version__, instructions=instructions, log_level="WARNING"
+        "mcp-gdrive-rag", version=__version__, instructions=instructions, log_level="WARNING"
     )
     local = ToolAnnotations(
         read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False

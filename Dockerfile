@@ -1,4 +1,4 @@
-# google-drive-rag: one container = MCP server (Streamable HTTP) + background Drive sync.
+# mcp-gdrive-rag: one container = MCP server (Streamable HTTP) + background Drive sync.
 FROM python:3.12-slim-trixie
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
