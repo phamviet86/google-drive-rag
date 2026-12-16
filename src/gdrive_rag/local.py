@@ -11,11 +11,13 @@ Symbolic links are followed only to files inside the root; links to folders, lin
 root, broken links, links to hidden or protected places and links to a file the same source
 lists anyway are skipped with a reason.
 
-No nesting (MCP service layout v2): the root is refused, as a ``DriveSourceError`` on every call
+No nesting (MCP service layout v3): the root is refused, as a ``DriveSourceError`` on every call
 (nothing is deleted, Google sources go on), when its real path is ``/``, the home folder, or
 equals, contains or lies inside one of the service's own folders: the runtime (``~/.mcp-gdrive-rag``
-and the running virtual environment), config (``$XDG_CONFIG_HOME/mcp-gdrive-rag``), data, state
-(``$XDG_STATE_HOME/mcp-gdrive-rag``) and secrets (``GDRAG_SECRETS_DIR``) folders. ``parse``
+and the running virtual environment), config (``$XDG_CONFIG_HOME/mcp-gdrive-rag``), secrets
+(``GDRAG_SECRETS_DIR`` or ``config/secrets``, and ``$CREDENTIALS_DIRECTORY``), data, state
+(``$XDG_STATE_HOME/mcp-gdrive-rag``), cache (``GDRAG_CACHE_DIR`` or ``$XDG_CACHE_HOME``), log
+(``$XDG_STATE_HOME/log``) and runtime-file (``$XDG_RUNTIME_DIR``) folders. ``parse``
 refuses a source path the same way. Beyond that, the data folder and the secrets folder
 (``GDRAG_SECRETS_DIR``) are never listed, added or read, wherever they appear under the root
 (matched by real path and by device/inode, so a bind mount of the same folder is caught): a
@@ -44,7 +46,16 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from .config import config_dir, runtime_dirs, state_dir
+from .config import (
+    cache_dir,
+    config_dir,
+    credentials_dir,
+    log_dir,
+    runtime_dir,
+    runtime_dirs,
+    secrets_dir,
+    state_dir,
+)
 from .drive import (
     MAX_DOWNLOAD_BYTES,
     MIME_SUFFIXES,
@@ -505,14 +516,17 @@ class LocalBackend:
 
 def default_local_backend(settings: Any) -> LocalBackend:
     """The backend for local sources, or ``DriveSourceError`` when ``GDRAG_LOCAL_ROOT`` is unset.
-    The data folder and the secrets folder are protected; with the runtime, config and state
-    folders they are the service's own folders, which no root may hold or lie inside."""
+    The data, secrets and systemd credentials folders are protected; with the runtime, config,
+    state, cache, log and runtime-file folders (MCP service layout v3) they are the service's own
+    folders, which no root may hold or lie inside."""
     if settings.local_root is None:
         raise DriveSourceError(NOT_CONFIGURED)
-    protected = [Path(settings.data_dir)]
-    if secrets := os.environ.get(SECRETS_ENV, "").strip():
-        protected.append(Path(secrets))
-    reserved = [*runtime_dirs(), config_dir(), state_dir()]
+    protected = [Path(settings.data_dir), secrets_dir()]
+    if (credentials := credentials_dir()) is not None:
+        protected.append(credentials)
+    reserved = [*runtime_dirs(), config_dir(), state_dir(), cache_dir(), log_dir()]
+    if (runtime := runtime_dir()) is not None:
+        reserved.append(runtime)
     return LocalBackend(Path(settings.local_root), protected, reserved)
 
 

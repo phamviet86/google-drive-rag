@@ -16,7 +16,7 @@ from helpers import FakeDrive, FakeEmbeddings, make_service
 
 from gdrive_rag.admin import ADMIN_ENV, Admin, AdminRefused
 from gdrive_rag.cli import main
-from gdrive_rag.config import load_settings
+from gdrive_rag.config import cache_dir, load_settings
 from gdrive_rag.drive import Download, DriveDownloadError, DriveItem, DriveSourceError
 from gdrive_rag.local import (
     ROOT_NESTED,
@@ -187,7 +187,7 @@ def test_sync_search_read_and_folder_scope(tmp_path: Path) -> None:
     status = service.status()
     assert status["local_folder"] == {"configured": True, "ok": True, "error": None}
     assert status["sources"][0]["first_sync_done"] is True
-    assert not list((tmp_path / "data" / "tmp").iterdir())  # extraction copies cleaned up
+    assert not list((cache_dir() / "work").iterdir())  # extraction copies cleaned up (cache)
 
 
 def test_modify_delete_and_rename_without_reembedding(tmp_path: Path) -> None:

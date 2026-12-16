@@ -1,7 +1,16 @@
-"""Settings: ``<data_dir>/config.json`` (mode 0600) overridden by ``GDRAG_*`` environment variables.
+"""Settings: ``<data_dir>/config.json`` (mode 0600) overridden by ``GDRAG_*`` environment variables
+and by the owner's secret files.
 
-Secrets (the embedding API key, Google credentials and tokens) live only in the data directory or
-in the environment. Nothing here prints them; ``public()`` reports only whether a key is set.
+Folders follow MCP service layout v3 (``APP_NAME`` everywhere): config ``$XDG_CONFIG_HOME``, data
+``$XDG_DATA_HOME``, state ``$XDG_STATE_HOME``, cache ``$XDG_CACHE_HOME``, file logs
+``$XDG_STATE_HOME/log`` and runtime files ``$XDG_RUNTIME_DIR``, each with ``/mcp-gdrive-rag``.
+
+Secrets the owner supplies (the embedding API key, the Google service-account key or OAuth client)
+are files, never environment values: ``secret_path`` looks for ``GDRAG_<NAME>_FILE``, then
+``$CREDENTIALS_DIRECTORY/<name>`` (systemd ``LoadCredential=``), then the secrets folder
+(``GDRAG_SECRETS_DIR``, default ``$XDG_CONFIG_HOME/mcp-gdrive-rag/secrets``; ``/run/secrets`` in
+Docker). Tokens the app obtains (``google/token.json``) and settings it writes stay in the data
+folder. Nothing here prints a secret; ``public()`` reports only whether a key is set.
 """
 
 from __future__ import annotations
@@ -27,7 +36,7 @@ DEFAULT_QUERY_INSTRUCTION = (
     "Given a search question, retrieve relevant passages from documents that answer it"
 )
 # never stored in config.json; local_root comes from GDRAG_LOCAL_ROOT only
-DERIVED_FIELDS = {"data_dir", "embedding_key_from_env", "local_root"}
+DERIVED_FIELDS = {"data_dir", "embedding_key_from_secret", "google_secret_file", "local_root"}
 LOCAL_ROOT_ENV = "GDRAG_LOCAL_ROOT"
 AUTH_METHODS = ("none", "service_account", "oauth")
 
@@ -35,7 +44,6 @@ AUTH_METHODS = ("none", "service_account", "oauth")
 ENV_FIELDS = {
     "GDRAG_EMBEDDING_BASE_URL": "embedding_base_url",
     "GDRAG_EMBEDDING_MODEL": "embedding_model",
-    "GDRAG_EMBEDDING_API_KEY": "embedding_api_key",
     "GDRAG_EMBEDDING_DIMENSIONS": "embedding_dimensions",
     "GDRAG_GOOGLE_AUTH": "google_auth",
     "GDRAG_SYNC_INTERVAL_MINUTES": "sync_interval_minutes",
@@ -43,6 +51,19 @@ ENV_FIELDS = {
     "GDRAG_OCR_LANGS": "ocr_langs",
 }
 DEFAULT_OCR_LANGS = "vie+eng"  # Tesseract language codes joined with "+"
+
+# Owner-supplied secrets: file name -> the variable that may hold the file's path. An environment
+# variable never holds a secret value (MCP service layout v3); these old names are ignored.
+EMBEDDING_KEY_SECRET = "embedding-api-key"
+GOOGLE_SECRET = "google-credentials"
+SECRET_FILE_ENV = {
+    EMBEDDING_KEY_SECRET: "GDRAG_EMBEDDING_API_KEY_FILE",
+    GOOGLE_SECRET: "GDRAG_GOOGLE_CREDENTIALS_FILE",
+}
+RETIRED_SECRET_ENV = ("GDRAG_EMBEDDING_API_KEY", "GDRAG_GOOGLE_CREDENTIALS")
+SECRETS_DIR_ENV = "GDRAG_SECRETS_DIR"
+CACHE_DIR_ENV = "GDRAG_CACHE_DIR"
+MAX_SECRET_BYTES = 1_000_000
 
 
 @dataclass(frozen=True)
@@ -60,7 +81,9 @@ class Settings:
     ocr_langs: str = DEFAULT_OCR_LANGS
     chunk_chars: int = 1500
     chunk_overlap: int = 200
-    embedding_key_from_env: bool = False  # derived: GDRAG_EMBEDDING_API_KEY is set
+    embedding_key_from_secret: bool = False  # derived: the embedding-api-key secret file is set
+    # derived: the google-credentials secret file (service-account key or OAuth client), if set
+    google_secret_file: Path | None = None
     # derived: the folder local sources live in (GDRAG_LOCAL_ROOT, environment only, like
     # GDRAG_SECRETS_DIR); None = local sources are not available
     local_root: Path | None = None
@@ -90,15 +113,29 @@ class Settings:
         return self.google_dir / "token.json"
 
     @property
+    def service_account_source(self) -> Path:
+        """The service-account key Drive access reads: the secret file when the owner supplied
+        one (read in place, never copied), else the key an admin tool imported into data."""
+        return self.google_secret_file or self.service_account_file
+
+    @property
+    def client_secret_source(self) -> Path:
+        """The OAuth client a sign-in reads: the secret file when set, else the imported one."""
+        return self.google_secret_file or self.client_secret_file
+
+    @property
     def work_dir(self) -> Path:
-        return self.data_dir / "tmp"
+        """Scratch files of one sync (downloads, LibreOffice and xlsx copies): cache, deleted
+        after each file, rebuilt by the next sync."""
+        return cache_dir() / "work"
 
     @property
     def embedding_key_mismatch(self) -> bool:
         """A stored key is bound to the origin it was set for. When the address now points at
         another origin the key is not used (never sent), so a removed ``.env`` address cannot
-        redirect it. A key from ``GDRAG_EMBEDDING_API_KEY`` is the owner's choice and is exempt."""
-        if not self.embedding_api_key.strip() or self.embedding_key_from_env:
+        redirect it. A key from the ``embedding-api-key`` secret file is the owner's choice and is
+        exempt."""
+        if not self.embedding_api_key.strip() or self.embedding_key_from_secret:
             return False
         return self.embedding_key_origin != netcheck.origin(self.embedding_base_url)
 
@@ -131,7 +168,7 @@ class Settings:
             "embedding_api_key": "set" if self.embedding_api_key else "not set",
             "embedding_key_origin": (
                 self.embedding_key_origin
-                if self.embedding_api_key and not self.embedding_key_from_env
+                if self.embedding_api_key and not self.embedding_key_from_secret
                 else ""
             ),
             "embedding_warning": self.embedding_warning,
@@ -165,9 +202,118 @@ def config_dir() -> Path:
 
 
 def state_dir() -> Path:
-    """``$XDG_STATE_HOME/mcp-gdrive-rag``, default ``~/.local/state/mcp-gdrive-rag``. The app
-    writes no file logs or caches, so it stays empty; named only so no local root nests in it."""
+    """``$XDG_STATE_HOME/mcp-gdrive-rag``, default ``~/.local/state/mcp-gdrive-rag``. The app keeps
+    no state files (the sync lock and marker sit beside the data they guard), so it stays empty;
+    named so no local root nests in it."""
     return _xdg_dir("XDG_STATE_HOME", ".local", "state")
+
+
+def cache_dir() -> Path:
+    """``GDRAG_CACHE_DIR``, else ``$XDG_CACHE_HOME/mcp-gdrive-rag`` (default
+    ``~/.cache/mcp-gdrive-rag``); ``/cache`` in Docker. Only rebuildable scratch files; the app
+    runs when it is empty or missing."""
+    env = os.environ.get(CACHE_DIR_ENV, "").strip()
+    if env:
+        return Path(env).expanduser().resolve()
+    return _xdg_dir("XDG_CACHE_HOME", ".cache")
+
+
+def log_dir() -> Path:
+    """``$XDG_STATE_HOME/log/mcp-gdrive-rag`` (systemd ``LogsDirectory=`` of a user unit). The app
+    writes no file logs (journald or the Docker log driver keep stdout and stderr); named so no
+    local root nests in it."""
+    xdg = os.environ.get("XDG_STATE_HOME", "")
+    base = Path(xdg) if xdg and Path(xdg).is_absolute() else Path.home() / ".local" / "state"
+    return (base / "log" / APP_NAME).resolve()
+
+
+def runtime_dir() -> Path | None:
+    """``$XDG_RUNTIME_DIR/mcp-gdrive-rag`` when ``XDG_RUNTIME_DIR`` is set (systemd
+    ``RuntimeDirectory=``); unused by the app, named so no local root nests in it."""
+    xdg = os.environ.get("XDG_RUNTIME_DIR", "")
+    return (Path(xdg) / APP_NAME).resolve() if xdg and Path(xdg).is_absolute() else None
+
+
+def secrets_dir() -> Path:
+    """``GDRAG_SECRETS_DIR``, else ``$XDG_CONFIG_HOME/mcp-gdrive-rag/secrets`` (mode 0700, one
+    0600 file per secret); ``/run/secrets`` in Docker."""
+    env = os.environ.get(SECRETS_DIR_ENV, "").strip()
+    return Path(env).expanduser().resolve() if env else config_dir() / "secrets"
+
+
+def credentials_dir() -> Path | None:
+    """``$CREDENTIALS_DIRECTORY``: where systemd puts the files of ``LoadCredential=``."""
+    value = os.environ.get("CREDENTIALS_DIRECTORY", "").strip()
+    return Path(value).resolve() if value else None
+
+
+def secret_path(name: str) -> Path | None:
+    """The file that holds secret ``name``, or ``None`` when it is not set. Order:
+    ``GDRAG_<NAME>_FILE`` alone when it is set, else ``$CREDENTIALS_DIRECTORY/<name>``, then the
+    secrets folder (the fallback when ``LoadCredential=`` is not used). A
+    missing or empty file means not set, so an install can keep an empty placeholder."""
+    for candidate in _secret_candidates(name):
+        try:
+            if (
+                candidate.is_file()
+                and candidate.stat().st_size > 0
+                and os.access(candidate, os.R_OK)
+            ):
+                return candidate
+        except OSError:
+            continue
+    return None
+
+
+def secret_unreadable(name: str) -> bool:
+    """A non-empty file for secret ``name`` exists but this user cannot read it (owner or mode
+    wrong, such as a Compose secret not owned by uid 10001)."""
+    for candidate in _secret_candidates(name):
+        try:
+            if candidate.is_file() and candidate.stat().st_size > 0:
+                return not os.access(candidate, os.R_OK)
+        except OSError:
+            continue
+    return False
+
+
+def _secret_candidates(name: str) -> list[Path]:
+    explicit = os.environ.get(SECRET_FILE_ENV.get(name, ""), "").strip()
+    if explicit:  # the owner named the file: look nowhere else
+        return [Path(explicit).expanduser()]
+    credentials = credentials_dir()
+    candidates = [] if credentials is None else [credentials / name]
+    candidates.append(secrets_dir() / name)
+    return candidates
+
+
+def read_secret(name: str) -> str:
+    """The text of secret ``name`` (stripped), ``""`` when it is not set or cannot be read."""
+    path = secret_path(name)
+    if path is None:
+        return ""
+    try:
+        if path.stat().st_size > MAX_SECRET_BYTES:
+            return ""
+        return path.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
+def secret_kind(path: Path) -> str | None:
+    """``service_account`` or ``oauth_client`` for a Google credential file, else ``None``."""
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    if not isinstance(value, dict):
+        return None
+    if value.get("type") == "service_account":
+        return "service_account"
+    installed = value.get("installed")
+    if isinstance(installed, dict) and installed.get("client_id"):
+        return "oauth_client"
+    return None
 
 
 def runtime_dirs() -> list[Path]:
@@ -196,6 +342,7 @@ def load_settings(data_dir: str | Path | None = None, *, use_env: bool = True) -
     values: dict[str, Any] = {}
     for key in (
         *ENV_FIELDS.values(),
+        "embedding_api_key",
         "embedding_key_origin",
         "query_instruction",
         "chunk_chars",
@@ -211,8 +358,19 @@ def load_settings(data_dir: str | Path | None = None, *, use_env: bool = True) -
             raw = os.environ.get(env_name)
             if raw is not None and raw.strip():
                 values[key] = raw.strip()
-                if key == "embedding_api_key":
-                    values["embedding_key_from_env"] = True
+        key_text = read_secret(EMBEDDING_KEY_SECRET)
+        if key_text:
+            values["embedding_api_key"] = key_text
+            values["embedding_key_from_secret"] = True
+        google = secret_path(GOOGLE_SECRET)
+        if google is not None:
+            values["google_secret_file"] = google
+            # GDRAG_GOOGLE_AUTH still wins; a service-account file selects its method
+            if (
+                not os.environ.get("GDRAG_GOOGLE_AUTH", "").strip()
+                and secret_kind(google) == "service_account"
+            ):
+                values["google_auth"] = "service_account"
     legacy = bool(
         str(stored.get("embedding_api_key") or "").strip()
         and not str(stored.get("embedding_key_origin") or "").strip()
@@ -274,6 +432,19 @@ def setting_origins(data_dir: Path) -> dict[str, str]:
             origins[key] = "stored"
         else:
             origins[key] = "default"
+    if read_secret(EMBEDDING_KEY_SECRET):
+        origins["embedding_api_key"] = f"secret file ({EMBEDDING_KEY_SECRET})"
+    elif str(stored.get("embedding_api_key") or "").strip():
+        origins["embedding_api_key"] = "stored"
+    else:
+        origins["embedding_api_key"] = "default"
+    google = secret_path(GOOGLE_SECRET)
+    if (
+        google is not None
+        and not os.environ.get("GDRAG_GOOGLE_AUTH", "").strip()
+        and secret_kind(google) == "service_account"
+    ):
+        origins["google_auth"] = f"secret file ({GOOGLE_SECRET})"
     return origins
 
 
@@ -285,7 +456,19 @@ def environment_conflicts(changes: dict[str, Any]) -> list[str]:
         raw = os.environ.get(env_name, "").strip()
         if key in changes and raw and raw.rstrip("/") != str(changes[key]).strip().rstrip("/"):
             names.append(env_name)
+    if "embedding_api_key" in changes:
+        held = read_secret(EMBEDDING_KEY_SECRET)
+        if held and held != str(changes["embedding_api_key"]).strip():
+            names.append(f"the {EMBEDDING_KEY_SECRET} secret file")
     return names
+
+
+def set_from_outside() -> set[str]:
+    """Config fields an environment variable or a secret file sets; stored values never win."""
+    fields = {key for name, key in ENV_FIELDS.items() if os.environ.get(name, "").strip()}
+    if read_secret(EMBEDDING_KEY_SECRET):
+        fields.add("embedding_api_key")
+    return fields
 
 
 def read_config(data_dir: Path) -> dict[str, Any]:

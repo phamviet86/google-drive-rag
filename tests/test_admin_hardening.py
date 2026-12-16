@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from helpers import FakeDrive
+from helpers import FakeDrive, owner_secret
 from test_admin import (
     API_KEY,
     CLEARED,
@@ -72,16 +72,16 @@ def test_new_host_needs_its_own_key(env: Env, monkeypatch: pytest.MonkeyPatch) -
     }
 
 
-def test_host_change_refused_while_key_comes_from_environment(
+def test_host_change_refused_while_key_comes_from_the_secret_file(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("GDRAG_EMBEDDING_API_KEY", API_KEY)
+    owner_secret(monkeypatch, env.data.parent / "owner", "embedding-api-key", API_KEY)
     refused = env.tool("set_embedding", base_url="https://evil.example/v1", model="m")
-    assert "GDRAG_EMBEDDING_API_KEY" in refused or "own API key" in refused
+    assert "embedding-api-key secret file" in refused or "own API key" in refused
     refused = env.tool(
         "set_embedding", base_url="https://evil.example/v1", model="m", api_key=API_KEY
     )
-    assert "GDRAG_EMBEDDING_API_KEY" in refused
+    assert "embedding-api-key secret file" in refused
 
 
 # 2 -------------------------------------------------------------------------------------------
@@ -263,11 +263,11 @@ def test_cli_uses_the_same_precedence_rule(
     assert result["applied"] is True and result["sends_text_to"] == "embed.example"
     assert load_settings(tmp_path / "d").embedding_api_key == API_KEY
 
-    monkeypatch.setenv("GDRAG_GOOGLE_CREDENTIALS", "/secrets/google.json")
+    owner_secret(monkeypatch, tmp_path / "owner", "google-credentials", json.dumps(oauth_client()))
     client = tmp_path / "client.json"
     client.write_text(json.dumps(oauth_client()))
     assert main([*data, "auth", "google", "--oauth-client", str(client)]) == 2
-    assert "GDRAG_GOOGLE_CREDENTIALS" in capsys.readouterr().out
+    assert "google-credentials secret file" in capsys.readouterr().out
     assert not (tmp_path / "d" / "google" / "client_secret.json").exists()
 
 
@@ -342,31 +342,29 @@ def test_import_env_stores_settings_and_lists_lines(
             }
         )
     )
-    monkeypatch.setenv("GDRAG_EMBEDDING_API_KEY", API_KEY)
+    owner_secret(monkeypatch, tmp_path / "owner", "embedding-api-key", API_KEY)
     monkeypatch.setenv("GDRAG_EMBEDDING_BASE_URL", "https://openrouter.ai/api/v1")
     monkeypatch.setenv("GDRAG_EMBEDDING_MODEL", "qwen/qwen3-embedding-8b")
-    monkeypatch.setenv("GDRAG_GOOGLE_CREDENTIALS", str(account))
+    owner_secret(monkeypatch, tmp_path / "owner", "google-credentials", account.read_text())
     data = tmp_path / "d"
     assert main(["--data-dir", str(data), "--json", "config", "import-env"]) == 0
     out = capsys.readouterr().out
     result = json.loads(out)
-    assert result["may_blank_in_env"] == [
-        "GDRAG_EMBEDDING_BASE_URL",
-        "GDRAG_EMBEDDING_MODEL",
-        "GDRAG_EMBEDDING_API_KEY",
-        "GDRAG_GOOGLE_CREDENTIALS",
-    ]
+    # secret files are never imported: they stay files (MCP service layout v3)
+    assert result["may_blank_in_env"] == ["GDRAG_EMBEDDING_BASE_URL", "GDRAG_EMBEDDING_MODEL"]
     assert API_KEY not in out and "PRIVATEKEYMATERIAL" not in out
     config = data / "config.json"
     assert config.stat().st_mode & 0o777 == 0o600
+    assert API_KEY not in config.read_text() and "PRIVATEKEYMATERIAL" not in config.read_text()
+    assert not (data / "google").exists()  # the service-account file is read in place
     # after the operator empties those lines, the stored values are what applies
-    for name in ("GDRAG_EMBEDDING_API_KEY", "GDRAG_EMBEDDING_BASE_URL", "GDRAG_EMBEDDING_MODEL"):
+    for name in ("GDRAG_EMBEDDING_BASE_URL", "GDRAG_EMBEDDING_MODEL"):
         monkeypatch.delenv(name)
-    monkeypatch.delenv("GDRAG_GOOGLE_CREDENTIALS")
     settings = load_settings(data)
-    assert settings.embedding_api_key == API_KEY
+    assert settings.embedding_api_key == API_KEY and settings.embedding_key_from_secret
     assert settings.embedding_model == "qwen/qwen3-embedding-8b"
-    assert settings.google_auth == "service_account" and settings.service_account_file.is_file()
+    assert settings.google_auth == "service_account"
+    assert settings.service_account_source == settings.google_secret_file
     assert main(["--data-dir", str(data), "--json", "config", "import-env"]) == 0
     assert json.loads(capsys.readouterr().out)["may_blank_in_env"] == []
 

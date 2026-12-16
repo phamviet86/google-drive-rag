@@ -366,3 +366,17 @@ class EmbeddingStub:
     def close(self) -> None:
         self.server.shutdown()
         self.server.server_close()
+
+
+def owner_secret(monkeypatch: Any, folder: Path, name: str, text: str) -> Path:
+    """Write the owner's secret file ``name`` (mode 0600 in a 0700 folder) and point its
+    ``GDRAG_<NAME>_FILE`` variable at it, as an install would (MCP service layout v3)."""
+    from gdrive_rag.config import SECRET_FILE_ENV
+
+    folder.mkdir(parents=True, exist_ok=True)
+    folder.chmod(0o700)
+    path = folder / name
+    path.write_text(text, encoding="utf-8")
+    path.chmod(0o600)
+    monkeypatch.setenv(SECRET_FILE_ENV[name], str(path))
+    return path

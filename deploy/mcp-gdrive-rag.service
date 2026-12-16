@@ -1,9 +1,17 @@
 # systemd user unit for running mcp-gdrive-rag directly on the host (no Docker), laid out per
-# MCP service layout v2. README "Cách chạy thứ hai" has the steps. Folders (%h = home):
-#   ~/mcp-gdrive-rag                     source clone, install/update only (never written by the app)
-#   ~/.mcp-gdrive-rag                    runtime: .venv and this unit's copy; disposable
-#   ~/.config/mcp-gdrive-rag             (0700) service.env (0600) and secrets/ (0700)
-#   ~/.local/share/mcp-gdrive-rag        data: config.json, google/, api_keys.json, index; back up
+# MCP service layout v3. README "Cách chạy thứ hai" has the steps. Folders (%h = home; in a user
+# unit %E = $XDG_CONFIG_HOME, %S = $XDG_STATE_HOME, %C = $XDG_CACHE_HOME, %L = %S/log):
+#   ~/mcp-gdrive-rag                         source clone, install/update only (never written)
+#   ~/.mcp-gdrive-rag                        runtime: .venv and this unit's copy; disposable
+#   ~/.config/mcp-gdrive-rag                 config (0700): service.env (0600), settings only
+#   ~/.config/mcp-gdrive-rag/secrets         secrets (0700): embedding-api-key, google-credentials
+#                                            (0600 each; an empty file = not set)
+#   ~/.local/share/mcp-gdrive-rag            data: index, config.json, google/token.json,
+#                                            api_keys.json; back this up
+#   ~/.local/state/mcp-gdrive-rag            state: unused (StateDirectory=)
+#   ~/.cache/mcp-gdrive-rag                  cache: scratch files of a sync; can be deleted
+#   ~/.local/state/log/mcp-gdrive-rag        file logs: unused, logs go to journald
+#   $XDG_RUNTIME_DIR/mcp-gdrive-rag          runtime files: unused (RuntimeDirectory=)
 # Install, as the user who owns these folders:
 #   cp ~/mcp-gdrive-rag/deploy/mcp-gdrive-rag.service ~/.mcp-gdrive-rag/
 #   systemctl --user link ~/.mcp-gdrive-rag/mcp-gdrive-rag.service
@@ -11,7 +19,11 @@
 #   systemctl --user enable --now mcp-gdrive-rag
 #   sudo loginctl enable-linger "$USER"   # once: start at boot and keep running after logout
 # Logs go to journald: journalctl --user -u mcp-gdrive-rag
-# Optional GDRAG_* settings go in ~/.config/mcp-gdrive-rag/service.env (NAME=value per line).
+# Secrets reach the service as files: LoadCredential= copies each one into
+# $CREDENTIALS_DIRECTORY, and the service reads them there. Both files must exist (empty is fine).
+# Whether LoadCredential= works in a user unit depends on the host's systemd: if the service
+# fails to start with result "credentials", delete the two LoadCredential= lines; the service then
+# reads the same files from GDRAG_SECRETS_DIR.
 # Do not run this and the Docker container at the same time: both use 127.0.0.1:8765.
 [Unit]
 Description=mcp-gdrive-rag (MCP search over Google Drive)
@@ -21,10 +33,23 @@ After=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=%h/.mcp-gdrive-rag
-EnvironmentFile=-%h/.config/mcp-gdrive-rag/service.env
+EnvironmentFile=-%E/mcp-gdrive-rag/service.env
 Environment=PATH=%h/.mcp-gdrive-rag/.venv/bin:/usr/local/bin:/usr/bin:/bin
 Environment=GDRAG_DATA_DIR=%h/.local/share/mcp-gdrive-rag
-Environment=GDRAG_SECRETS_DIR=%h/.config/mcp-gdrive-rag/secrets
+Environment=GDRAG_SECRETS_DIR=%E/mcp-gdrive-rag/secrets
+Environment=GDRAG_CACHE_DIR=%C/mcp-gdrive-rag
+ConfigurationDirectory=mcp-gdrive-rag
+ConfigurationDirectoryMode=0700
+StateDirectory=mcp-gdrive-rag
+StateDirectoryMode=0700
+CacheDirectory=mcp-gdrive-rag
+CacheDirectoryMode=0700
+LogsDirectory=mcp-gdrive-rag
+LogsDirectoryMode=0700
+RuntimeDirectory=mcp-gdrive-rag
+RuntimeDirectoryMode=0700
+LoadCredential=embedding-api-key:%E/mcp-gdrive-rag/secrets/embedding-api-key
+LoadCredential=google-credentials:%E/mcp-gdrive-rag/secrets/google-credentials
 ExecStart=%h/.mcp-gdrive-rag/.venv/bin/gdrive-rag serve --host 127.0.0.1 --port 8765
 Restart=on-failure
 RestartSec=5

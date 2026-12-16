@@ -25,8 +25,10 @@ Tìm hiện tượng bạn gặp, đọc nguyên nhân, rồi làm theo cách x�
 | --- | --- | --- |
 | Nguồn báo `not found or not shared` | Thư mục chưa chia sẻ cho email tài khoản dịch vụ, hoặc link sai | Chia sẻ thư mục với quyền Người xem, rồi chạy `sudo docker compose exec gdrive-rag gdrive-rag sync` |
 | Báo `Google sign-in expired` | Đăng nhập Gmail hết hạn sau 7 ngày (ứng dụng ở chế độ Testing) | Chạy `sudo docker compose exec gdrive-rag gdrive-rag auth google`, hoặc chuyển sang tài khoản dịch vụ |
-| `auth google` hoặc `setup` báo `Google access is set by GDRAG_GOOGLE_CREDENTIALS in the environment (.env)` | `.env` đang ghi `GDRAG_GOOGLE_CREDENTIALS` hoặc `GDRAG_GOOGLE_AUTH`, và giá trị trong `.env` luôn thắng | Để trống các dòng đó trong `.env`, chạy `sudo docker compose up -d`, rồi chạy lại lệnh |
-| `Permission denied` khi đọc `/secrets/google.json` | Tệp chưa giao cho dịch vụ | Chạy `sudo chown -R 10001:10001 secrets && sudo chmod 600 secrets/google.json` (bước 4 của cách Docker) |
+| `setup`, `auth remove` hoặc `auth google --service-account` báo `Google access is set by ... outside the app (.env or the secrets folder)` | Tệp `secrets/google-credentials` có nội dung, hoặc `.env` ghi `GDRAG_GOOGLE_AUTH`; hai chỗ này luôn thắng | Đổi tệp `google-credentials` (hoặc làm trống nó), xóa dòng `GDRAG_GOOGLE_AUTH` khỏi `.env`, chạy `sudo docker compose up -d`, rồi chạy lại lệnh |
+| Nhật ký báo `the google-credentials secret file cannot be read by this user` | Tệp chưa giao cho dịch vụ | Chạy `sudo chown -R 10001:10001 secrets && sudo chmod 600 secrets/*` (bước 4 của cách Docker), rồi `sudo docker compose up -d` |
+| `docker compose up` báo `bind source path does not exist` | Thiếu tệp `secrets/embedding-api-key` hoặc `secrets/google-credentials` | Tạo tệp còn thiếu (để trống cũng được) như bước 4 của cách Docker |
+| Nhật ký báo `GDRAG_EMBEDDING_API_KEY is no longer read` hoặc `GDRAG_GOOGLE_CREDENTIALS is no longer read` | `.env` còn dòng của bản 0.7.1 trở xuống; khóa bí mật giờ chỉ đọc từ tệp | Chuyển giá trị vào tệp trong `secrets` ([Cập nhật lên bản mới](../README.md#cập-nhật-lên-bản-mới)), xóa dòng đó, rồi `sudo docker compose up -d` |
 | `source add` không lưu nguồn | Google chưa xác nhận bạn mở được link đó | Kiểm tra link và việc chia sẻ, rồi thêm lại |
 | Bỏ nguồn bị từ chối | Drive đang được đọc, hoặc nguồn ghi trong `GDRAG_DRIVE_LINKS` | Thử lại khi `status` báo đã đọc xong; với `GDRAG_DRIVE_LINKS`, xóa link đó khỏi `.env` rồi `sudo docker compose up -d` trước |
 | `status` báo `local_folder` có `error` | Thư mục gốc trên VPS trống, chưa gắn (ổ đĩa chưa cắm) hoặc không đọc được | Cắm lại ổ đĩa hoặc sửa quyền (`sudo chmod -R a+rX <thư mục>`); dịch vụ không xóa gì trong lúc lỗi |
@@ -69,7 +71,7 @@ Mã khác `401`, `421`, `429` nghĩa là khóa đã được nhận (thường l
 
 | Hiện tượng | Nguyên nhân | Cách xử lý |
 | --- | --- | --- |
-| `status` có `embeddings.warning`, và chỉ tìm theo chữ | Khóa đã lưu gắn với một địa chỉ khác địa chỉ đang dùng (ví dụ đã xóa `GDRAG_EMBEDDING_BASE_URL` khỏi `.env`) | Khôi phục địa chỉ cũ, hoặc đặt khóa mới cho địa chỉ mới bằng `embedding set --api-key-file /secrets/<tệp khóa> --yes` |
+| `status` có `embeddings.warning`, và chỉ tìm theo chữ | Khóa đã lưu gắn với một địa chỉ khác địa chỉ đang dùng (ví dụ đã xóa `GDRAG_EMBEDDING_BASE_URL` khỏi `.env`) | Khôi phục địa chỉ cũ, hoặc ghi khóa của địa chỉ mới vào tệp `secrets/embedding-api-key` rồi khởi động lại dịch vụ |
 | `embedding set` hoặc `set_embedding` từ chối địa chỉ | Địa chỉ không phải `https://` tới máy công khai, hoặc là máy trong mạng nội bộ, Tailscale hay CGNAT | Dùng `https://`; với máy nội bộ, thêm `GDRAG_ALLOW_LOCAL_EMBEDDINGS=1` vào `.env` rồi `sudo docker compose up -d` |
 | `embeddings.pending` lớn và không giảm, `last_error` có lỗi | Dịch vụ embedding từ chối hoặc không trả lời | Kiểm tra khóa và số dư tài khoản OpenRouter; đoạn văn bị từ chối riêng lẻ hiện ở `embeddings.rejected` |
 | Vừa đổi địa chỉ, model hay số chiều thì chỉ tìm theo chữ | Dịch vụ đang tính lại toàn bộ dữ liệu ý nghĩa | Chờ `embeddings.pending` về 0 |

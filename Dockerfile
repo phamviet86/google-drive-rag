@@ -25,12 +25,17 @@ RUN pip install .
 # Real OCR pass on a generated Vietnamese line: the build fails if diacritics are lost.
 RUN python -m gdrive_rag.ocr
 
+# MCP service layout v3 inside the container: data volume /data, rebuildable scratch files in
+# /cache (container layer, no volume), owner's secret files from Compose secrets at /run/secrets,
+# read-only input at /local. Logs go to stdout/stderr only.
 RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin app \
- && mkdir -p /data \
- && chown -R app:app /data
+ && mkdir -p /data /cache \
+ && chown -R app:app /data /cache \
+ && chmod 700 /data /cache
 
 ENV GDRAG_DATA_DIR=/data \
-    GDRAG_SECRETS_DIR=/secrets \
+    GDRAG_CACHE_DIR=/cache \
+    GDRAG_SECRETS_DIR=/run/secrets \
     GDRAG_LOCAL_ROOT=/local \
     GDRAG_HOST=0.0.0.0 \
     GDRAG_PORT=8765 \

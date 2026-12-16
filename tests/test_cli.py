@@ -3,6 +3,7 @@ import stat
 from pathlib import Path
 
 import pytest
+from helpers import owner_secret
 
 from gdrive_rag.cli import main
 from gdrive_rag.config import load_settings, resolve_data_dir
@@ -24,6 +25,7 @@ def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "GDRAG_GOOGLE_AUTH",
         "GDRAG_GOOGLE_CREDENTIALS",
         "GDRAG_DRIVE_LINKS",
+        "GDRAG_SECRETS_DIR",
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -31,12 +33,10 @@ def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_setup_from_environment(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    key_file = tmp_path / "key.json"
-    key_file.write_text(json.dumps(FAKE_KEY))
     data = tmp_path / "data"
-    monkeypatch.setenv("GDRAG_EMBEDDING_API_KEY", "sk-test-secret-value")
-    monkeypatch.setenv("GDRAG_GOOGLE_AUTH", "service_account")
-    monkeypatch.setenv("GDRAG_GOOGLE_CREDENTIALS", str(key_file))
+    owner = tmp_path / "config" / "secrets"
+    owner_secret(monkeypatch, owner, "embedding-api-key", "sk-test-secret-value")
+    owner_secret(monkeypatch, owner, "google-credentials", json.dumps(FAKE_KEY))
     monkeypatch.setenv(
         "GDRAG_DRIVE_LINKS", "https://drive.google.com/drive/folders/folderAAAAAAAAAAAA"
     )
@@ -44,14 +44,15 @@ def test_setup_from_environment(
     output = capsys.readouterr().out
     assert "sk-test-secret-value" not in output and "not-a-real-key" not in output
     report = json.loads(output)
-    assert report["share_folders_with"] == FAKE_KEY["client_email"]
+    assert report["google"] == "service_account"  # read from the secret file in place
     assert report["sources"][0]["ok"] is True  # added; resolved on the first sync
     assert report["embeddings"] == "on"
     settings = load_settings(data, use_env=False)
-    assert settings.embedding_api_key == ""  # setup no longer copies .env; see config import-env
-    assert settings.google_auth == "service_account"
-    for path in (settings.config_path, settings.service_account_file):
-        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert settings.embedding_api_key == ""  # a secret file is never copied into config.json
+    assert not settings.service_account_file.exists() and not settings.google_dir.exists()
+    assert load_settings(data).google_auth == "service_account"
+    assert not settings.config_path.exists()  # nothing to store: every input came from outside
+    assert stat.S_IMODE(data.stat().st_mode) == 0o700
 
     assert main(["--data-dir", str(data), "--json", "status"]) == 0
     status = capsys.readouterr().out

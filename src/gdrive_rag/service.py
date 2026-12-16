@@ -138,7 +138,7 @@ def default_backend(settings: Settings) -> DriveBackend:  # pragma: no cover - r
     from .drive import GoogleDriveBackend, load_credentials
 
     credentials = load_credentials(
-        settings.google_auth, settings.service_account_file, settings.token_file
+        settings.google_auth, settings.service_account_source, settings.token_file
     )
     return GoogleDriveBackend(credentials)
 

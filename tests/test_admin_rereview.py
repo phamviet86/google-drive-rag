@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from helpers import FakeDrive
+from helpers import FakeDrive, owner_secret
 from test_admin import API_KEY, CLEARED, ROOT, Env, build_service, write_secret
 
 from gdrive_rag.config import load_settings, save_config
@@ -108,10 +108,10 @@ def test_setup_interactive_uses_the_tool_rules(
     assert "needs its own API key" in capsys.readouterr().out
     assert load_settings(data).embedding_base_url == "https://good.example/v1"
 
-    monkeypatch.setenv("GDRAG_GOOGLE_CREDENTIALS", "/secrets/google.json")
+    owner_secret(monkeypatch, tmp_path / "owner", "google-credentials", '{"type": "x"}')
     answers = iter(["https://good.example/v1", "m", "1", "/tmp/x.json", ""])
     assert main(["--data-dir", str(data), "--json", "setup"]) == 2
-    assert "GDRAG_GOOGLE_CREDENTIALS" in capsys.readouterr().out
+    assert "google-credentials secret file" in capsys.readouterr().out
 
 
 # C -------------------------------------------------------------------------------------------
@@ -194,7 +194,7 @@ def test_remove_google_files_takes_the_token_lock(tmp_path: Path) -> None:
 
 
 # F -------------------------------------------------------------------------------------------
-def test_import_env_resolves_sources_with_the_imported_credentials(
+def test_import_env_resolves_sources_with_the_secret_file_credentials(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from gdrive_rag.admin import import_environment
@@ -211,11 +211,8 @@ def test_import_env_resolves_sources_with_the_imported_credentials(
         return drive
 
     service = Service(lambda: load_settings(tmp_path / "d"), backend_factory=backend)
-    account = tmp_path / "sa.json"
-    account.write_text(
-        json.dumps({"type": "service_account", "client_email": "r@p", "private_key": "k"})
-    )
-    monkeypatch.setenv("GDRAG_GOOGLE_CREDENTIALS", str(account))
+    account = json.dumps({"type": "service_account", "client_email": "r@p", "private_key": "k"})
+    owner_secret(monkeypatch, tmp_path / "owner", "google-credentials", account)
     monkeypatch.setenv("GDRAG_DRIVE_LINKS", ROOT)
     import_environment(service)
     source = service.list_sources()[0]

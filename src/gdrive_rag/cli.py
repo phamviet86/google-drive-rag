@@ -200,9 +200,22 @@ def cmd_source_rules(args: argparse.Namespace) -> int:
 def cmd_auth_google(args: argparse.Namespace) -> int:
     from .admin import require_google_unlocked
     from .auth import import_client_secret, import_service_account, oauth_sign_in
+    from .config import secret_kind
 
-    require_google_unlocked()  # the same precedence rule as the admin tools
     settings = load_settings(args.data_dir)
+    secret = settings.google_secret_file
+    if (
+        not args.service_account
+        and not args.oauth_client
+        and secret is not None
+        and secret_kind(secret) == "oauth_client"
+        and not os.environ.get("GDRAG_GOOGLE_AUTH", "").strip()
+    ):
+        # the owner's google-credentials file holds an OAuth client: sign in with it; the token
+        # Google returns is the app's own and is stored in the data folder
+        _print(oauth_sign_in(settings, input, print), args.json)
+        return 0
+    require_google_unlocked()  # the same precedence rule as the admin tools
     if args.service_account:
         result = import_service_account(settings, _read_payload(args.service_account))
         result["next_step"] = (
@@ -290,7 +303,7 @@ def cmd_setup(args: argparse.Namespace) -> int:
     report["embeddings"] = "on" if settings.embeddings_enabled else "off (full-text search only)"
 
     method = env.get("GDRAG_GOOGLE_AUTH", "").strip().lower().replace("-", "_")
-    path = env.get("GDRAG_GOOGLE_CREDENTIALS", "").strip()
+    path = ""  # the google-credentials secret file needs no import: the app reads it in place
     if interactive:
         print("== 2/3 Quyền đọc Google Drive ==")
         print("  1 = service account (khuyên dùng trên VPS)")
@@ -301,7 +314,7 @@ def cmd_setup(args: argparse.Namespace) -> int:
         if method:
             from .admin import require_google_unlocked
 
-            require_google_unlocked()  # same rule as the tools: .env values win
+            require_google_unlocked()  # same rule as the tools: .env and secret files win
             path = _ask("Đường dẫn tới file JSON", path)
     if method and path:
         from .auth import import_client_secret, import_service_account, oauth_sign_in
