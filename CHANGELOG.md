@@ -2,6 +2,14 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/). The install guide for the owner is `README.md` (Vietnamese).
 
+## [Unreleased]
+
+Tóm tắt: README được viết lại theo khung chuẩn, vẫn giữ đủ hướng dẫn cài đặt và sử dụng; phần tra cứu chuyển sang `docs/` (cấu hình, công cụ MCP, xử lý sự cố) và có thêm `SECURITY.md`. Không thay đổi mã, không đọc lại tệp và không tính lại dữ liệu ý nghĩa.
+
+### Changed
+
+- Docs: README rewritten to the house README framework (purpose line, CI badge, capabilities, requirements, install, quick start, usage, configuration, security, troubleshooting, documentation map, contributing, license). It keeps the complete install and usage steps: Docker and the direct systemd run ("Cách chạy thứ hai"), Google access, client keys, "Kết nối với agent" for Claude Code, Codex, Antigravity and other clients, sources, path rules and upgrades. Reference material moved to `docs/configuration.md` (every `GDRAG_*` variable with its default), `docs/tools.md` (every MCP tool, including the seven admin tools) and `docs/troubleshooting.md` (symptom, cause, fix, including HTTP 400, 401, 403, 421, 429 and 503). New `SECURITY.md`: supported versions, how to report, network exposure, client keys, source and admin tools, where secrets live. The README no longer says an OAuth client given through `GDRAG_GOOGLE_CREDENTIALS` can be signed in with `setup`: while that variable is set, `setup` and `auth google` refuse to change Google access.
+
 ## [0.6.0] - 2026-12-16
 
 Tóm tắt: agent phải có khóa truy cập (tạo bằng `gdrive-rag key create --name <tên>`, chỉ hiện một lần) mới gọi được dịch vụ; chưa tạo khóa nào thì mọi lần gọi `/mcp` đều bị từ chối, còn `/healthz` vẫn mở. README hướng dẫn đưa khóa cho Claude Code, Codex và Antigravity, và thêm cách chạy thẳng trên VPS không cần Docker (dịch vụ systemd). Dự án cũng đổi tên từ google-drive-rag thành mcp-gdrive-rag: bản cài cũ cần dừng container cũ bằng `sudo docker compose -p google-drive-rag down` (không thêm `-v`) rồi `sudo docker compose up -d --build` (xem README, phần "Cập nhật từ bản cài cũ tên google-drive-rag"). Chỉ mục được giữ nguyên, không đọc lại tệp và không tính lại dữ liệu ý nghĩa. GitHub cũng tự tạo release khi một số phiên bản mới vào `main` và CI đạt.
