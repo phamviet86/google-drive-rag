@@ -2,6 +2,15 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/). The install guide for the owner is `README.md` (Vietnamese).
 
+## [0.7.1] - 2026-12-16
+
+Tóm tắt: khi agent được thêm mà quên header `Authorization`, Claude Code và MCP Inspector giờ báo rõ dịch vụ không dùng OAuth và cần gửi `Authorization: Bearer <khóa>`, thay vì lỗi khó hiểu `Dynamic Client Registration rejected (HTTP 401)`. Lệnh `GET` vào `/mcp` giờ được trả lời ngay bằng `405` thay vì giữ kết nối mở mãi. Không đổi cách tìm, cách đồng bộ hay các công cụ MCP; không đọc lại tệp và không tính lại dữ liệu ý nghĩa.
+
+### Fixed
+
+- OAuth discovery and registration (`/.well-known/…`, such as `oauth-protected-resource`, `oauth-authorization-server` and `openid-configuration`, and `/register` with any method) now answer 404 with no key, no `WWW-Authenticate` and no failed-attempt count, after the Host/Origin checks. The body says the server has no OAuth and to send `Authorization: Bearer <key>`. Clients set up without the header (Claude Code, MCP Inspector) used to report `Dynamic Client Registration rejected (HTTP 401): {"error":"unauthorized",...}`; they now report `Dynamic Client Registration rejected (HTTP 404): {"error":"not_found","error_description":"this server has no OAuth: send the header Authorization: Bearer <key> (gdrive-rag key create)"}`. Other unknown paths still get 401 without a key.
+- `GET /mcp` (and any other method but POST and DELETE) now answers 405 with `Allow: POST`, before the key check, instead of opening a `text/event-stream` that the stateless server never wrote to and never closed. MCP Inspector and `mcp-remote` try that stream after `initialize` and carry on over POST; the official Python SDK client and Claude Code do not open it. DELETE is unchanged (the SDK's 405 "Session termination not supported", after the key check).
+
 ## [0.7.0] - 2026-12-16
 
 Tóm tắt: README được viết lại theo khung chuẩn, vẫn giữ đủ hướng dẫn cài đặt và sử dụng; phần tra cứu chuyển sang `docs/` (cấu hình, công cụ MCP, xử lý sự cố) và có thêm `SECURITY.md`. Các thư mục cài đặt theo chuẩn chung cho dịch vụ MCP: bản Docker dùng tệp `compose.yaml` và ổ dữ liệu `mcp-gdrive-rag-data`; cách chạy thứ hai dùng `~/.mcp-gdrive-rag` (chương trình), `~/.config/mcp-gdrive-rag` (thiết lập và `secrets`) và `~/.local/share/mcp-gdrive-rag` (dữ liệu, thứ cần sao lưu). Thư mục gốc cho nguồn trên VPS (`GDRAG_LOCAL_ROOT`) giờ bị từ chối nếu nó là `/`, thư mục nhà, hoặc chứa hay nằm trong các thư mục riêng của dịch vụ; khi đó nguồn `local:` dừng, báo lỗi trong `sync_status` và không xóa gì. Nhật ký bản Docker giữ tối đa 3 tệp 10 MB; README nói cách xem nhật ký ở cả hai cách chạy và cách chuyển giữa Docker và cách chạy thứ hai. Đây là cài mới: không có hướng dẫn chuyển từ bản cài cũ. Không đọc lại tệp và không tính lại dữ liệu ý nghĩa.
