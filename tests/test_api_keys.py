@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import io
 import json
 import logging
 import stat
@@ -21,6 +22,7 @@ from test_mcp_http import call, free_port
 
 from gdrive_rag import api_keys
 from gdrive_rag.api_keys import (
+    UNKNOWN_THRESHOLD,
     FailedAttemptLimiter,
     KeyStore,
     KeyVerifier,
@@ -140,6 +142,21 @@ def test_names_are_checked_and_unique_while_active(tmp_path: Path) -> None:
     assert store.revoke("codex") is not None
     store.create("codex")  # the name is free again after revoking
     assert [k["name"] for k in store.list(include_revoked=True)] == ["codex", "codex"]
+
+
+def test_revoke_prefers_the_id_over_a_name(tmp_path: Path) -> None:
+    """A key may be named like another key's id; the id wins, even once it is revoked."""
+    store = KeyStore(tmp_path)
+    by_name = store.create("placeholder")
+    by_id = store.create("codex")
+    rows = json.loads(store.path.read_text())
+    rows["keys"][0]["name"] = by_id.key_id  # the older key, so it comes first in the file
+    store.path.write_text(json.dumps(rows))
+    revoked = store.revoke(by_id.key_id)
+    assert revoked == {"key_id": f"gdr_{by_id.key_id}", "name": "codex"}
+    assert store.revoke(by_id.key_id) is None  # repeating it does not reach the other key
+    assert [row["key_id"] for row in store.list()] == [f"gdr_{by_name.key_id}"]
+    assert store.revoke(f"gdr_{by_name.key_id}") is not None
 
 
 def test_parse_rejects_malformed_values() -> None:
@@ -266,6 +283,22 @@ def test_failed_attempts_are_limited(service: Service) -> None:
         assert status == 429 and headers["Retry-After"] == "60"
         now[0] += 61
         assert post(url, bearer(key))[0] == 200
+
+
+def test_failed_attempt_limiter_is_bounded() -> None:
+    now = [1000.0]
+    limiter = FailedAttemptLimiter(clock=lambda: now[0])
+    answers = [limiter.fail_known("0123abcd") for _ in range(2000)]
+    assert answers[:15] == [None] * 5 + [1, 2, 4, 8, 16, 32, 64, 128, 256, 300]
+    assert set(answers[15:]) == {300}
+    unknown = [limiter.fail_unknown() for _ in range(2000)]
+    assert unknown == [None] * UNKNOWN_THRESHOLD + [60] * (2000 - UNKNOWN_THRESHOLD)
+    assert len(limiter.per_key["0123abcd"]) < 20
+    assert len(limiter.unknown) == UNKNOWN_THRESHOLD + 1
+    now[0] += 59  # still inside the window of the newest failures
+    assert limiter.fail_known("0123abcd") == 300 and limiter.fail_unknown() == 60
+    now[0] += 1.5  # only the failure just above is left
+    assert limiter.fail_known("0123abcd") is None and limiter.fail_unknown() is None
 
 
 def test_unreadable_key_file_is_503(service: Service) -> None:
@@ -400,6 +433,26 @@ def test_redaction() -> None:
     assert key not in record.getMessage()
 
 
+def test_exceptions_are_redacted_in_the_log() -> None:
+    key = "gdr_0123abcd_" + "s_e-cret" * 5
+    stream = io.StringIO()
+    handler = logging.StreamHandler(stream)
+    handler.addFilter(RedactSecrets())
+    logger = logging.Logger("gdrive_rag_test_exceptions")
+    logger.addHandler(handler)
+    try:
+        try:
+            raise ValueError(f"bad header Bearer {key}")
+        except ValueError as exc:
+            raise RuntimeError(f"request with {key} failed") from exc
+    except RuntimeError:
+        logger.exception("unhandled error")
+    text = stream.getvalue()
+    assert key not in text
+    assert "unhandled error\nTraceback" in text and "test_exceptions_are_redacted" in text
+    assert "ValueError: bad header" in text and "gdr_<redacted> failed" in text
+
+
 def test_install_log_redaction_is_idempotent() -> None:
     logger = logging.getLogger("gdrive_rag_test_redaction")
     handler = logging.StreamHandler()
@@ -439,3 +492,10 @@ def test_admin_tools_switch_does_not_bypass_keys(
     monkeypatch.setenv("GDRAG_ADMIN_TOOLS", "1")
     with running(service) as url:
         assert post(url)[0] == 401
+
+
+def test_a_log_call_with_wrong_arguments_hides_them() -> None:
+    record = logging.LogRecord("x", logging.ERROR, __file__, 1, "key %s %s", ("gdr_secret",), None)
+    assert RedactSecrets().filter(record)
+    assert "gdr_secret" not in record.getMessage()
+    assert record.args is None

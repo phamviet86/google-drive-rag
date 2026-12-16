@@ -65,10 +65,23 @@ def _scalar(value: Any) -> str:
     return str(value)
 
 
+def _env_port() -> int:
+    """``GDRAG_PORT``, default 8765. Read only by ``serve``, so a bad value stops no other
+    command."""
+    raw = os.environ.get("GDRAG_PORT", "").strip()
+    if not raw:
+        return 8765
+    if not (raw.isascii() and raw.isdigit() and int(raw) <= 65535):
+        # the value stays out of the message: a pasted key must not reach a log
+        raise ValueError("GDRAG_PORT must be a port number (0-65535)")
+    return int(raw)
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     from .server import serve
 
-    serve(args.data_dir, args.host, args.port)
+    host = args.host or os.environ.get("GDRAG_HOST", "").strip() or "127.0.0.1"
+    serve(args.data_dir, host, _env_port() if args.port is None else args.port)
     return 0
 
 
@@ -365,8 +378,8 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
 
     serve = commands.add_parser("serve", help="run the MCP server and the sync loop")
-    serve.add_argument("--host", default=os.environ.get("GDRAG_HOST", "127.0.0.1"))
-    serve.add_argument("--port", type=int, default=int(os.environ.get("GDRAG_PORT", "8765")))
+    serve.add_argument("--host", help="address to listen on (env GDRAG_HOST; default 127.0.0.1)")
+    serve.add_argument("--port", type=int, help="port to listen on (env GDRAG_PORT; default 8765)")
     serve.set_defaults(func=cmd_serve)
 
     setup = commands.add_parser("setup", help="ask for embedding key, Google access, Drive links")

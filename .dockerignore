@@ -4,7 +4,11 @@
 .ruff_cache
 .pytest_cache
 **/__pycache__
+build
+dist
+**/*.egg-info
 data
+local
 secrets
 .env
 tests
