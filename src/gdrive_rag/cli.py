@@ -1,7 +1,8 @@
 """Admin CLI: ``gdrive-rag setup | auth google/remove | embedding set/remove |
-source add/list/remove | sync | status | search | serve``.
+source add/list/remove | key create/list/revoke | sync | status | search | serve``.
 
-Output is plain readable text, or JSON with ``--json``. Secrets are never printed.
+Output is plain readable text, or JSON with ``--json``. Secrets are never printed, except the
+new client API key that ``key create`` prints once.
 """
 
 from __future__ import annotations
@@ -68,6 +69,51 @@ def cmd_serve(args: argparse.Namespace) -> int:
     from .server import serve
 
     serve(args.data_dir, args.host, args.port)
+    return 0
+
+
+def _key_store(args: argparse.Namespace) -> Any:
+    from .api_keys import KeyStore
+    from .config import resolve_data_dir
+
+    return KeyStore(resolve_data_dir(args.data_dir))
+
+
+def cmd_key_create(args: argparse.Namespace) -> int:
+    try:
+        created = _key_store(args).create(args.name)
+    except KeyError as exc:
+        print(f"error: {exc.args[0]}", file=sys.stderr)
+        return 1
+    print(created.full)
+    print(
+        f"Store this key now: it is shown only once (key id gdr_{created.key_id}, "
+        f"name {created.name}).",
+        file=sys.stderr,
+    )
+    return 0
+
+
+def cmd_key_list(args: argparse.Namespace) -> int:
+    items = _key_store(args).list(include_revoked=args.all)
+    if args.json or args.key_json:
+        print(json.dumps(items, ensure_ascii=False, indent=2))
+        return 0
+    header = ("KEY_ID", "NAME", "CREATED_AT", "LAST_USED_AT", "REVOKED_AT")
+    fields = ("key_id", "name", "created_at", "last_used_at", "revoked_at")
+    lines = [header] + [tuple(str(i[f] or "-") for f in fields) for i in items]
+    widths = [max(len(line[c]) for line in lines) for c in range(len(header))]
+    for line in lines:
+        print("  ".join(v.ljust(w) for v, w in zip(line, widths, strict=True)).rstrip())
+    return 0
+
+
+def cmd_key_revoke(args: argparse.Namespace) -> int:
+    revoked = _key_store(args).revoke(args.ref)
+    if revoked is None:
+        print("error: no active key matches that id or name", file=sys.stderr)
+        return 3
+    print(f"revoked {revoked['key_id']} ({revoked['name']})")
     return 0
 
 
@@ -371,6 +417,20 @@ def build_parser() -> argparse.ArgumentParser:
         help="patterns, or Drive folder/file links or IDs, whose files are not indexed at all",
     )
     rules.set_defaults(func=cmd_source_rules)
+
+    key = commands.add_parser("key", help="client API keys for /mcp").add_subparsers(
+        dest="key_command", required=True
+    )
+    key_create = key.add_parser("create", help="create a client key and print it once")
+    key_create.add_argument("--name", required=True, help="client name, e.g. claude-code")
+    key_create.set_defaults(func=cmd_key_create)
+    key_list = key.add_parser("list", help="list client keys (never the secrets)")
+    key_list.add_argument("--all", action="store_true", help="include revoked keys")
+    key_list.add_argument("--json", dest="key_json", action="store_true", help="print JSON")
+    key_list.set_defaults(func=cmd_key_list)
+    key_revoke = key.add_parser("revoke", help="revoke a client key by key id or name")
+    key_revoke.add_argument("ref", help="key id (gdr_xxxxxxxx) or name")
+    key_revoke.set_defaults(func=cmd_key_revoke)
 
     auth = commands.add_parser("auth", help="Google credentials").add_subparsers(
         dest="auth_command", required=True

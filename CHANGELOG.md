@@ -2,16 +2,23 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/). The install guide for the owner is `README.md` (Vietnamese).
 
-## [Unreleased]
+## [0.6.0] - 2026-12-16
 
-Tóm tắt: dự án đổi tên từ google-drive-rag thành mcp-gdrive-rag. Bản cài cũ cần làm một bước khi cập nhật: dừng container cũ bằng `sudo docker compose -p google-drive-rag down` (không thêm `-v`), rồi `sudo docker compose up -d --build` như thường lệ (xem README, phần "Cập nhật từ bản cài cũ tên google-drive-rag"). Chỉ mục được giữ nguyên, không đọc lại tệp và không tính lại dữ liệu ý nghĩa. GitHub cũng tự tạo release khi một số phiên bản mới vào `main` và CI đạt.
+Tóm tắt: agent phải có khóa truy cập (tạo bằng `gdrive-rag key create --name <tên>`, chỉ hiện một lần) mới gọi được dịch vụ; chưa tạo khóa nào thì mọi lần gọi `/mcp` đều bị từ chối, còn `/healthz` vẫn mở. README hướng dẫn đưa khóa cho Claude Code, Codex và Antigravity, và thêm cách chạy thẳng trên VPS không cần Docker (dịch vụ systemd). Dự án cũng đổi tên từ google-drive-rag thành mcp-gdrive-rag: bản cài cũ cần dừng container cũ bằng `sudo docker compose -p google-drive-rag down` (không thêm `-v`) rồi `sudo docker compose up -d --build` (xem README, phần "Cập nhật từ bản cài cũ tên google-drive-rag"). Chỉ mục được giữ nguyên, không đọc lại tệp và không tính lại dữ liệu ý nghĩa. GitHub cũng tự tạo release khi một số phiên bản mới vào `main` và CI đạt.
 
 ### Added
 
+- Client API keys for `/mcp`, with the behaviour of mcp-agent-gateway's client keys (written anew in `api_keys.py`). Keys are `gdr_<8 hex id>_<secret>`; only the SHA-256 of the secret is stored, in `<data_dir>/api_keys.json` (mode 0600, written under a file lock; no database migration). New CLI commands: `gdrive-rag key create --name <name>` prints the key once on stdout, `key list [--all] [--json]` never shows secrets, `key revoke <id|name>`. A running server sees created and revoked keys without a restart. No MCP tool manages keys.
+- `KeyGuard` ASGI middleware in front of the MCP app: `/healthz` stays open; Host and Origin are checked first (421 / 403, as before); a key in the query string (`key`, `token`, `api_key`, `access_token`) is refused with 400; then `Authorization: Bearer <key>` is required, with one generic 401 and `WWW-Authenticate: Bearer realm="mcp", error="invalid_token"` for every wrong, revoked, malformed or non-Bearer value. Repeated failures get 429 with `Retry-After` (5 per key id per minute, doubling up to 300 s; more than 30 unknown values per minute, 60 s). An unreadable key file gives 503. No key configured means every `/mcp` call is 401; the server logs how to create one.
+- Log redaction: `serve` installs a filter that replaces `gdr_…` keys and text after `Bearer ` in every log line.
+- `deploy/mcp-gdrive-rag.service`: systemd user unit for running directly on the host (venv, `127.0.0.1:8765`, `Restart=on-failure`), with README steps ("Cách chạy thứ hai").
 - Release workflow (`.github/workflows/release.yml`): after CI passes on a push to `main`, it reads the version from `pyproject.toml` and, if tag `vX.Y.Z` does not exist yet, creates it on the tested commit and publishes a GitHub release with that version's CHANGELOG section (`scripts/release_notes.py`). Existing tags are skipped; it can also be run by hand from the Actions tab.
 
 ### Changed
 
+- `GDRAG_ALLOWED_HOSTS`: an entry without a port (such as `mcp.example.com`, the Host a tunnel or reverse proxy sends) is documented to match that exact Host, entries are lowercased, and each entry also allows its `https://` origin. `.env.example` lists the variable.
+- README "Kết nối với agent": create a key per agent and pass it as `Authorization: Bearer` (Claude Code `--header`; Codex `bearer_token_env_var` with a 0600 env file sourced by the shell profile; Antigravity `headers` in `mcp_config.json`), plus a table for 401, 421, 429, 400 and 503. CLAUDE.md documents the key design; the rule against printing secrets has one exception, `key create`.
+- Upgrade note: an agent connected without a key before 0.6.0 now gets 401 until it is given a key.
 - README: the Codex setup is confirmed working on the VPS.
 - Project renamed from `google-drive-rag` to `mcp-gdrive-rag`: package name, MCP server name (`initialize` `serverInfo.name`), Docker image (`mcp-gdrive-rag:local`), and the README paths and suggested MCP client registration name. The CLI `gdrive-rag`, the module `gdrive_rag`, the compose service `gdrive-rag`, the data dir and the `GDRAG_*` variables are unchanged. `docker-compose.yml` now sets the project name (`name: mcp-gdrive-rag`, so names no longer depend on the folder) and pins the data volume to its old name `google-drive-rag_gdrive-rag-data`, so an existing index is reused (Compose prints a warning that the volume was created for project `google-drive-rag`; it is harmless). Upgrading an old install needs one step first: `docker compose -p google-drive-rag down` (without `-v`) frees port 8765 held by the old container. README has a new section for it.
 

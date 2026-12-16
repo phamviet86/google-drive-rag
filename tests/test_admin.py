@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 import uvicorn
 from helpers import FakeDrive, FakeEmbeddings
-from test_mcp_http import call, free_port
+from test_mcp_http import add_key, call, free_port
 
 from gdrive_rag.admin import ADMIN_ENV, Admin, admin_tools_enabled
 from gdrive_rag.config import ENV_FIELDS, Settings, load_settings
@@ -132,6 +132,7 @@ def env(
     while not server.started and time.time() < deadline:
         time.sleep(0.05)
     state = Env(f"http://127.0.0.1:{port}", service, admin, drive, data, secrets, now)
+    client_key = add_key(state.url, data)
     yield state
     loop.close()
     server.should_exit = True
@@ -140,7 +141,7 @@ def env(
         r.getMessage() for r in caplog.records if not r.name.startswith(CLIENT_LOGGERS)
     )
     everything = "\n".join(state.seen) + server_logs
-    for secret in SECRETS:
+    for secret in (*SECRETS, client_key):
         assert secret not in everything, "a secret reached a tool result or a log line"
     for line in PRIVATE_KEY.splitlines():
         assert line not in "\n".join(state.seen)

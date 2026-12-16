@@ -7,6 +7,8 @@ embedding endpoint) are registered only when ``GDRAG_ADMIN_TOOLS`` is on.
 The same JSON is sent as structured content and, escaped again,
 as text content; ``wire_size`` measures both after encoding and results are trimmed until it is
 at most ``MAX_WIRE_CHARS``, so quote-heavy text cannot blow up the response.
+Every request but ``/healthz`` passes ``KeyGuard`` first: Host/Origin, then a client API key
+(``api_keys.py``, created with ``gdrive-rag key create``).
 """
 
 from __future__ import annotations
@@ -19,15 +21,17 @@ import time
 from collections.abc import Callable
 from typing import Annotated, Any
 
+import anyio.to_thread
 from mcp.server.mcpserver import MCPServer
-from mcp.server.transport_security import TransportSecuritySettings
+from mcp.server.transport_security import TransportSecurityMiddleware, TransportSecuritySettings
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 
 from . import __version__
 from .admin import Admin, admin_tools_enabled, secrets_dir_from_env
+from .api_keys import KeyStore, KeyVerifier, install_log_redaction, no_keys_hint
 from .config import load_settings
 from .service import Service, SyncBusy
 
@@ -698,20 +702,104 @@ def register_admin_tools(
         return run(lambda: admin.remove_embedding(_flag(confirm)))
 
 
-def create_app(service: Service, admin: Admin | None = None) -> Any:
+QUERY_KEYS = frozenset({"key", "token", "api_key", "access_token"})
+INVALID_BODY = {
+    "error": "invalid_token",
+    "error_description": "the credentials are missing, invalid, or revoked",
+}
+
+
+class KeyGuard:
+    """Pure ASGI middleware in front of the MCP app. In order: ``/healthz`` passes untouched; the
+    Host and Origin checks (the SDK's own rules, 421 / 403); a key in the query string is 400;
+    then ``Authorization: Bearer <client key>`` (401 / 429, 503 when the key file cannot be read).
+    Lifespan events pass through, so the SDK session manager still starts."""
+
+    def __init__(self, app: Any, verifier: KeyVerifier, security: TransportSecuritySettings):
+        self.app = app
+        self.verifier = verifier
+        self.transport = TransportSecurityMiddleware(security)
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] != "http" or scope["path"] == "/healthz":
+            await self.app(scope, receive, send)
+            return
+        response = await self.check(Request(scope))
+        if response is not None:
+            await response(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
+
+    async def check(self, request: Request) -> Response | None:
+        rejected = await self.transport.validate_request(request, is_post=False)
+        if rejected is not None:
+            return rejected
+        if QUERY_KEYS & {name.lower() for name in request.query_params}:
+            return JSONResponse(
+                {
+                    "error": "invalid_request",
+                    "error_description": "send the key in the Authorization header, "
+                    "never in the URL",
+                },
+                status_code=400,
+            )
+        try:
+            result = await anyio.to_thread.run_sync(
+                self.verifier.verify, request.headers.get("authorization")
+            )
+        except Exception as exc:
+            log.error("client key check failed: %s", type(exc).__name__)
+            return JSONResponse(
+                {"error": "unavailable"}, status_code=503, headers={"Retry-After": "5"}
+            )
+        if isinstance(result, str):
+            return None
+        if result.status == 429:
+            return JSONResponse(
+                {"error": "too_many_requests"},
+                status_code=429,
+                headers={"Retry-After": str(result.retry_after_s or 1)},
+            )
+        body = (
+            INVALID_BODY
+            if result.error
+            else {"error": "unauthorized", "error_description": "send Authorization: Bearer <key>"}
+        )
+        return JSONResponse(
+            body, status_code=401, headers={"WWW-Authenticate": result.www_authenticate}
+        )
+
+
+def transport_security() -> TransportSecuritySettings:
+    """Local hosts with any port, plus ``GDRAG_ALLOWED_HOSTS``. An entry without a port (a proxy
+    host such as ``mcp.example.com``) matches that exact Host header; each extra entry also
+    allows its ``https://`` origin, as a proxy that terminates HTTPS sends."""
     hosts = ["127.0.0.1:*", "localhost:*", "[::1]:*"]
-    hosts += [h.strip() for h in os.environ.get("GDRAG_ALLOWED_HOSTS", "").split(",") if h.strip()]
-    security = TransportSecuritySettings(
+    extra = [
+        h.strip().lower() for h in os.environ.get("GDRAG_ALLOWED_HOSTS", "").split(",") if h.strip()
+    ]
+    return TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
-        allowed_hosts=hosts,
-        allowed_origins=[f"http://{host}" for host in hosts],
+        allowed_hosts=hosts + extra,
+        allowed_origins=[f"http://{host}" for host in hosts + extra]
+        + [f"https://{host}" for host in extra],
     )
-    return create_server(service, admin).streamable_http_app(
+
+
+def create_app(
+    service: Service, admin: Admin | None = None, verifier: KeyVerifier | None = None
+) -> Any:
+    """The MCP app behind ``KeyGuard``; keys come from ``<data_dir>/api_keys.json``."""
+    security = transport_security()
+    app = create_server(service, admin).streamable_http_app(
         streamable_http_path="/mcp",
         stateless_http=True,
         json_response=True,
         transport_security=security,
     )
+    if verifier is None:
+        verifier = KeyVerifier(KeyStore(service.settings.data_dir))
+    return KeyGuard(app, verifier, security)
 
 
 BUSY_RETRY_SECONDS = 30  # a scheduled cycle that finds another sync running tries again soon
@@ -821,13 +909,28 @@ def serve(data_dir: str | None, host: str, port: int) -> None:
     import uvicorn
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    install_log_redaction()
     service = Service(lambda: load_settings(data_dir))
     loop = SyncLoop(service)  # applies GDRAG_GOOGLE_CREDENTIALS / GDRAG_DRIVE_LINKS first
     loop.start()
     admin = Admin(service, secrets_dir_from_env()) if admin_tools_enabled() else None
     if admin is not None:
         log.warning("admin MCP tools are enabled (%s)", "GDRAG_ADMIN_TOOLS")
+    store = KeyStore(service.settings.data_dir)
     try:
-        uvicorn.run(create_app(service, admin), host=host, port=port, log_level="warning")
+        active = store.active_count()
+    except Exception as exc:  # a broken key file: /mcp answers 503 until it is fixed
+        log.error("client key file could not be read: %s", type(exc).__name__)
+    else:
+        if active:
+            log.info("%d client API key(s) active", active)
+        else:
+            log.warning(no_keys_hint())
+    config = uvicorn.Config(
+        create_app(service, admin, KeyVerifier(store)), host=host, port=port, log_level="warning"
+    )
+    install_log_redaction("uvicorn", "uvicorn.error", "uvicorn.access")
+    try:
+        uvicorn.Server(config).run()
     finally:
         loop.close()

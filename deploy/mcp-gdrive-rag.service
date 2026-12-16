@@ -1,0 +1,27 @@
+# systemd user unit for running mcp-gdrive-rag directly on the host (no Docker).
+# README "Cách chạy thứ hai" has the steps. In short, as the user who owns the checkout:
+#   mkdir -p ~/.config/systemd/user
+#   cp ~/mcp-gdrive-rag/deploy/mcp-gdrive-rag.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now mcp-gdrive-rag
+#   sudo loginctl enable-linger "$USER"   # once: start at boot and keep running after logout
+# %h is the user's home folder. The checkout is ~/mcp-gdrive-rag (with its .venv) and the data
+# folder is ~/.gdrive-rag; change both paths below if yours differ. Optional GDRAG_* settings go
+# in ~/.config/mcp-gdrive-rag/service.env (one NAME=value per line, mode 600); see .env.example.
+# Do not run this and the Docker container at the same time: both use 127.0.0.1:8765.
+[Unit]
+Description=mcp-gdrive-rag (MCP search over Google Drive)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/mcp-gdrive-rag
+EnvironmentFile=-%h/.config/mcp-gdrive-rag/service.env
+Environment=PATH=%h/mcp-gdrive-rag/.venv/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/mcp-gdrive-rag/.venv/bin/gdrive-rag --data-dir %h/.gdrive-rag serve --host 127.0.0.1 --port 8765
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
