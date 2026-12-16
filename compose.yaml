@@ -1,4 +1,5 @@
-# Fixed project name, so container, network and volume names do not depend on the folder name.
+# MCP service layout v1: one name (mcp-gdrive-rag) for the project, image and data volume, so
+# nothing depends on the folder name. Needs Docker Engine 28+ (Compose v2).
 name: mcp-gdrive-rag
 
 services:
@@ -18,8 +19,9 @@ services:
       # Only reachable from the VPS itself (the AI agent runs there; from another computer use an SSH tunnel). Never expose publicly.
       - "127.0.0.1:8765:8765"
     volumes:
-      - gdrive-rag-data:/data
-      # Put the Google JSON file here (owned by uid 10001, mode 600); mounted read-only.
+      - data:/data
+      # Credential files (Google JSON, embedding key file): owned by uid 10001, mode 600 each;
+      # mounted read-only.
       - ./secrets:/secrets:ro
       # Local folder sources: this host folder is seen as /local inside the container
       # (read-only; files must be readable by uid 10001, e.g. mode 644 / folders 755).
@@ -27,7 +29,6 @@ services:
       - ${GDRAG_LOCAL_HOST_DIR:-./local}:/local:ro
 
 volumes:
-  gdrive-rag-data:
-    # The volume name from before the project was renamed to mcp-gdrive-rag, kept so the
-    # existing index is reused. Never change it: a new name means an empty index.
-    name: google-drive-rag_gdrive-rag-data
+  data:
+    # The index, settings and client keys. Back up this volume; a new name means an empty index.
+    name: mcp-gdrive-rag-data

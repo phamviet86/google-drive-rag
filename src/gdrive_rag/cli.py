@@ -340,7 +340,14 @@ def cmd_setup(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="gdrive-rag", description=__doc__)
-    parser.add_argument("--data-dir", default=None, help="data directory (env GDRAG_DATA_DIR)")
+    parser.add_argument(
+        "--data-dir",
+        default=None,
+        help=(
+            "data directory (env GDRAG_DATA_DIR; default $XDG_DATA_HOME/mcp-gdrive-rag, "
+            "i.e. ~/.local/share/mcp-gdrive-rag)"
+        ),
+    )
     parser.add_argument("--json", action="store_true", help="print JSON")
     commands = parser.add_subparsers(dest="command", required=True)
 

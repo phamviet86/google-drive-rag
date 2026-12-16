@@ -48,12 +48,13 @@ Kho này không nhận đóng góp từ bên ngoài, nhưng chủ dự án vẫn
 
 | Bí mật | Nơi giữ |
 | --- | --- |
-| Tệp quyền Google bạn chép lên | `./secrets` cạnh `docker-compose.yml` (trong container: `/secrets`, chỉ đọc), thuộc người dùng 10001, quyền 600 |
+| Tệp quyền Google bạn chép lên | Docker: `./secrets` cạnh `compose.yaml` (trong container: `/secrets`, chỉ đọc), thuộc người dùng 10001, quyền 600. Cách chạy thứ hai: `~/.config/mcp-gdrive-rag/secrets` (quyền 0700, mỗi tệp 0600) |
 | Quyền Google đã nhập và mã đăng nhập Gmail | `<thư mục dữ liệu>/google/`, quyền 0600 |
-| Khóa tìm theo ý nghĩa | `<thư mục dữ liệu>/config.json` (quyền 0600), hoặc `GDRAG_EMBEDDING_API_KEY` trong `.env` |
+| Khóa tìm theo ý nghĩa | `<thư mục dữ liệu>/config.json` (quyền 0600), hoặc `GDRAG_EMBEDDING_API_KEY` trong `.env` (cách chạy thứ hai: `service.env`) |
 | Bản băm khóa của agent | `<thư mục dữ liệu>/api_keys.json`, quyền 0600 |
 
-- Thư mục dữ liệu là ổ Docker `google-drive-rag_gdrive-rag-data` với bản Docker, `~/.gdrive-rag` với cách chạy thứ hai.
+- Thư mục dữ liệu là ổ Docker `mcp-gdrive-rag-data` với bản Docker, `~/.local/share/mcp-gdrive-rag` với cách chạy thứ hai. Đó là thứ chính cần sao lưu; giữ bản sao lưu kín như chính thư mục này.
+- Khóa của agent nằm ở phía agent (ví dụ `~/.claude.json`, `~/.codex/mcp-gdrive-rag.env`), không bao giờ trong thư mục thiết lập của dịch vụ.
 - Thư mục `secrets` chỉ nên chứa những tệp dịch vụ này cần (tệp quyền Google, tệp khóa tìm theo ý nghĩa). Đừng để ở đó khóa hay mật khẩu của việc khác.
 - Khóa và mã đăng nhập không bao giờ hiện trong câu trả lời của công cụ, trong `status` hay trong nhật ký. Ngoại lệ duy nhất: `key create` in khóa mới một lần.
 - Nguồn `local:` không bao giờ đọc thư mục dữ liệu và thư mục `secrets`, và từ chối tệp trông giống khóa bí mật.

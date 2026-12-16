@@ -10,14 +10,14 @@ Trang này liệt kê mọi biến `GDRAG_*` của mcp-gdrive-rag, giá trị m�
 - [Đọc tài liệu và lịch đọc](#đọc-tài-liệu-và-lịch-đọc)
 - [Máy chủ và mạng](#máy-chủ-và-mạng)
 - [Thư mục và công cụ quản trị](#thư-mục-và-công-cụ-quản-trị)
-- [Chỉ dùng trong docker-compose.yml](#chỉ-dùng-trong-docker-composeyml)
+- [Chỉ dùng trong compose.yaml](#chỉ-dùng-trong-composeyaml)
 - [Thiết lập chỉ lưu trong config.json](#thiết-lập-chỉ-lưu-trong-configjson)
 - [Nơi lưu dữ liệu](#nơi-lưu-dữ-liệu)
 
 ## Thiết lập lấy từ đâu
 
 - Dịch vụ đọc thiết lập đã lưu trong `<thư mục dữ liệu>/config.json` (quyền 0600), rồi lấy biến `GDRAG_*` của môi trường đè lên. Biến môi trường luôn thắng.
-- Với Docker, biến môi trường đến từ tệp `.env` cạnh `docker-compose.yml` (mẫu: `.env.example`). Với cách chạy thứ hai, chúng đến từ `~/.config/mcp-gdrive-rag/service.env`. Một biến để trống được coi như không đặt.
+- Với Docker, biến môi trường đến từ tệp `.env` cạnh `compose.yaml` (mẫu: `.env.example`). Với cách chạy thứ hai, chúng đến từ `~/.config/mcp-gdrive-rag/service.env`, cộng hai biến `GDRAG_DATA_DIR` và `GDRAG_SECRETS_DIR` ghi sẵn trong tệp dịch vụ systemd. Một biến để trống được coi như không đặt.
 - Lệnh `setup`, các lệnh quản trị (`source`, `auth`, `embedding`, `config import-env`) và công cụ quản trị ghi vào `config.json`. Chúng từ chối thay đổi mà một biến môi trường đặt giá trị khác, và nói tên biến đó.
 - `GDRAG_GOOGLE_AUTH` hoặc `GDRAG_GOOGLE_CREDENTIALS` có giá trị thì khóa quyền Google: `setup`, `auth google`, `auth remove` và các công cụ Google đều từ chối đổi.
 - `setup --yes` dùng giá trị của môi trường nhưng không chép chúng vào `config.json`; `config import-env` chép chúng và liệt kê các dòng `.env` có thể để trống.
@@ -55,7 +55,7 @@ Khóa lưu bằng lệnh hoặc công cụ gắn với địa chỉ nó được
 
 | Biến | Mặc định | Ý nghĩa |
 | --- | --- | --- |
-| `GDRAG_HOST` | `127.0.0.1`; `0.0.0.0` trong Docker | Địa chỉ mà `gdrive-rag serve` nghe. Trong Docker, `docker-compose.yml` chỉ mở cổng ra `127.0.0.1:8765` của VPS |
+| `GDRAG_HOST` | `127.0.0.1`; `0.0.0.0` trong Docker | Địa chỉ mà `gdrive-rag serve` nghe. Trong Docker, `compose.yaml` chỉ mở cổng ra `127.0.0.1:8765` của VPS |
 | `GDRAG_PORT` | `8765` | Cổng mà `gdrive-rag serve` nghe. Cũng đặt được bằng `serve --host` và `serve --port` |
 | `GDRAG_ALLOWED_HOSTS` | trống | Tên máy (Host) thêm vào `127.0.0.1`, `localhost` và `[::1]`, ngăn cách bằng dấu phẩy, viết thường. `ten.mien` chỉ khớp đúng Host đó không kèm cổng (tên mà đường hầm hay proxy gửi tới); `ten.mien:*` khớp mọi cổng. Mỗi mục cũng cho phép nguồn gốc (Origin) `http://` và `https://` của nó |
 
@@ -65,12 +65,12 @@ Ba biến dưới đây chỉ đọc từ môi trường, không bao giờ từ 
 
 | Biến | Mặc định | Ý nghĩa |
 | --- | --- | --- |
-| `GDRAG_DATA_DIR` | `~/.gdrive-rag`; `/data` trong Docker | Thư mục dữ liệu. Tham số `--data-dir` của lệnh thắng biến này |
-| `GDRAG_SECRETS_DIR` | không có; `/secrets` trong Docker | Thư mục chứa tệp khóa cho công cụ quản trị. Công cụ chỉ nhận tên tệp nằm trong đó. Nguồn `local:` không bao giờ đọc thư mục này |
+| `GDRAG_DATA_DIR` | `$XDG_DATA_HOME/mcp-gdrive-rag`, tức `~/.local/share/mcp-gdrive-rag` khi `XDG_DATA_HOME` không đặt; `/data` trong Docker | Thư mục dữ liệu. Tham số `--data-dir` của lệnh thắng biến này |
+| `GDRAG_SECRETS_DIR` | không có; `/secrets` trong Docker; `~/.config/mcp-gdrive-rag/secrets` trong tệp dịch vụ systemd | Thư mục chứa tệp khóa cho công cụ quản trị. Công cụ chỉ nhận tên tệp nằm trong đó. Nguồn `local:` không bao giờ đọc thư mục này |
 | `GDRAG_LOCAL_ROOT` | không có; `/local` trong Docker | Thư mục gốc cho nguồn `local:`. Không đặt thì không có nguồn `local:`. Với Docker, đừng đặt biến này trong `.env`; dùng `GDRAG_LOCAL_HOST_DIR` |
 | `GDRAG_ADMIN_TOOLS` | tắt | `1`, `true`, `yes` hoặc `on` bật 7 công cụ quản trị ([tools.md](tools.md#công-cụ-quản-trị)). Không công cụ nào bật được biến này |
 
-## Chỉ dùng trong docker-compose.yml
+## Chỉ dùng trong compose.yaml
 
 Hai biến này do Docker Compose đọc từ `.env`; dịch vụ không thấy chúng.
 
@@ -92,5 +92,9 @@ Hai biến này do Docker Compose đọc từ `.env`; dịch vụ không thấy 
 | `<thư mục dữ liệu>/google/` | `service_account.json`, `client_secret.json`, `token.json`, quyền 0600 |
 | `<thư mục dữ liệu>/api_keys.json` | Khóa của agent: mã, tên, bản băm SHA-256, thời điểm tạo, dùng lần cuối, thu hồi; quyền 0600, không bao giờ có khóa thật |
 | `<thư mục dữ liệu>/sync.lock`, `sync.running` | Khóa và số tiến trình của lần đọc đang chạy |
-| Ổ Docker `google-drive-rag_gdrive-rag-data` | Thư mục dữ liệu `/data` của bản Docker. Giữ nguyên tên này |
+| Ổ Docker `mcp-gdrive-rag-data` | Thư mục dữ liệu `/data` của bản Docker. Thứ chính cần sao lưu |
+| `~/.local/share/mcp-gdrive-rag` | Thư mục dữ liệu của cách chạy thứ hai. Thứ chính cần sao lưu |
 | `./secrets` (Docker: `/secrets`, chỉ đọc) | Tệp quyền Google và tệp khóa cho công cụ quản trị, thuộc người dùng 10001, quyền 600 |
+| `~/.config/mcp-gdrive-rag/` (quyền 0700) | Cách chạy thứ hai: `service.env` (quyền 0600) và `secrets/` (quyền 0700) |
+| `~/.mcp-gdrive-rag/` | Cách chạy thứ hai: môi trường Python `.venv` và bản chép tệp dịch vụ systemd; không cần sao lưu |
+| Nhật ký | Docker: `sudo docker compose logs gdrive-rag`; cách chạy thứ hai: `journalctl --user -u mcp-gdrive-rag`. Dịch vụ không ghi tệp nhật ký |

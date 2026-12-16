@@ -27,8 +27,9 @@ Run all four before calling a change done:
 - Real OCR test: runs only when `tesseract` with `vie` and `eng` data is on PATH (CI installs it), otherwise skipped: `.venv/bin/pytest -rs -k real_tesseract`. `python -m gdrive_rag.ocr` is the same check as a command; the Docker build runs it.
 - `mypy` is strict over `gdrive_rag`; ruff line length is 100.
 - Run the server locally against a throwaway data dir, never a real one: `.venv/bin/gdrive-rag --data-dir /tmp/gdr serve --port 18765`, then `curl http://127.0.0.1:18765/healthz`.
-- Docker: `docker compose up -d --build`; the CLI runs inside the container as `docker compose exec gdrive-rag gdrive-rag <command>`.
-- Direct mode (no Docker, README "Cách chạy thứ hai"): venv + the Dockerfile's apt packages, `deploy/mcp-gdrive-rag.service` as a systemd user unit (`%h/mcp-gdrive-rag`, data dir `%h/.gdrive-rag`, optional `~/.config/mcp-gdrive-rag/service.env`), bound to `127.0.0.1:8765`. It does not share the index or keys with the Docker volume.
+- Docker: `compose.yaml` (project `mcp-gdrive-rag`, data volume `mcp-gdrive-rag-data` at `/data`, `./secrets` read-only at `/secrets`); `docker compose up -d --build`; the CLI runs inside the container as `docker compose exec gdrive-rag gdrive-rag <command>`. Check edits with `docker compose config` (no daemon needed).
+- Direct mode (no Docker, README "Cách chạy thứ hai"): the Dockerfile's apt packages, clone `~/mcp-gdrive-rag` (install source only), runtime `~/.mcp-gdrive-rag` (pip `.venv` + copied unit, `systemctl --user link`), config `~/.config/mcp-gdrive-rag` (0700: `service.env` 0600, `secrets/` 0700 = `GDRAG_SECRETS_DIR`), data `~/.local/share/mcp-gdrive-rag` (`GDRAG_DATA_DIR`), logs in journald. `deploy/mcp-gdrive-rag.service` is a systemd user unit with an explicit `PATH`, bound to `127.0.0.1:8765`. It does not share the index or keys with the Docker volume. Check the unit with `systemd-analyze verify`.
+- Folder layout follows MCP service layout v1 (viets-programming references/mcp-service-layout.md).
 - Local smoke test of the key guard: `gdrive-rag --data-dir /tmp/gdr key create --name t` in another shell while `serve` runs; `/mcp` answers 401 before, 200 with `Authorization: Bearer <key>` after, without a restart.
 
 ## Architecture
@@ -112,7 +113,7 @@ cli.py / server.py  →  service.Service  →  drive.py (DriveBackend protocol, 
   - A source in `GDRAG_DRIVE_LINKS` cannot be removed.
   - `setup --yes` does not copy `.env` into config; `config import-env` does.
   - `sync_status.settings_from` shows `environment (GDRAG_…)`, `stored` or `default` per field, never the value.
-- Data dir: `--data-dir`, `GDRAG_DATA_DIR`, else `~/.gdrive-rag`; `/data` in Docker.
+- Data dir: `--data-dir`, `GDRAG_DATA_DIR`, else `$XDG_DATA_HOME/mcp-gdrive-rag` (`config.default_data_dir`; `~/.local/share` when `XDG_DATA_HOME` is unset or not absolute); `/data` in Docker. App-written state (config.json, google/, api_keys.json, the index) stays here; it is the only path to back up.
 - Google files live in `<data_dir>/google/` with mode 0600, written by `config.write_private`. OAuth uses a paste-back flow (`auth.oauth_sign_in`).
 - Client API keys live in `<data_dir>/api_keys.json` (mode 0600, `config.write_private`, changed only under an `flock` on `<data_dir>/.api_keys.lock`): id, name, SHA-256 of the secret, `created_at`, `last_used_at`, `revoked_at`. Never in `config.json`, the environment or SQLite (no migration). `KeyStore` re-reads the file when its stat (mtime, size, inode) changes, so CLI changes apply to a running server.
 - Never print, log or commit API keys, tokens, or credential file contents; `Settings.public()` is the only settings view for output. The one exception: `gdrive-rag key create` prints the new client key once, on stdout. Tests use fakes only, never real Google or OpenRouter.

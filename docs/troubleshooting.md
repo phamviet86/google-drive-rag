@@ -1,6 +1,6 @@
 # Xử lý sự cố
 
-Tìm hiện tượng bạn gặp, đọc nguyên nhân, rồi làm theo cách xử lý. Các lệnh dưới đây viết cho bản Docker và chạy trong `~/mcp-gdrive-rag`; với cách chạy thứ hai, đổi `sudo docker compose exec gdrive-rag gdrive-rag` thành `~/mcp-gdrive-rag/.venv/bin/gdrive-rag --data-dir ~/.gdrive-rag`.
+Tìm hiện tượng bạn gặp, đọc nguyên nhân, rồi làm theo cách xử lý. Các lệnh dưới đây viết cho bản Docker và chạy trong `~/mcp-gdrive-rag`; với cách chạy thứ hai, đổi `sudo docker compose exec gdrive-rag gdrive-rag` thành lệnh tắt `gdrive-rag` (bước 10 của cách đó trong [README.md](../README.md#cách-chạy-thứ-hai-chạy-thẳng-trên-vps-không-dùng-docker)).
 
 ## Mục lục
 
@@ -14,9 +14,8 @@ Tìm hiện tượng bạn gặp, đọc nguyên nhân, rồi làm theo cách x�
 
 | Hiện tượng | Nguyên nhân | Cách xử lý |
 | --- | --- | --- |
-| `docker compose up` báo `port is already allocated` | Container cũ tên `google-drive-rag-gdrive-rag-1`, hoặc bản chạy thẳng bằng systemd, đang giữ cổng 8765 | Bản cũ: `sudo docker compose -p google-drive-rag down` (không thêm `-v`). Bản systemd: `systemctl --user disable --now mcp-gdrive-rag`. Chỉ chạy một trong hai cách |
-| Mỗi lệnh `docker compose` in cảnh báo `volume "google-drive-rag_gdrive-rag-data" already exists but was created for project "google-drive-rag"` | Dịch vụ đang dùng lại ổ dữ liệu của bản cài tên cũ | Không cần làm gì |
-| `systemctl --user status mcp-gdrive-rag` báo lỗi khi khởi động | Đường dẫn trong tệp dịch vụ không khớp nơi bạn cài, hoặc chưa cài `.venv` | Xem `journalctl --user -u mcp-gdrive-rag -n 100`; sửa `WorkingDirectory`, `ExecStart` trong `~/.config/systemd/user/mcp-gdrive-rag.service`, rồi `systemctl --user daemon-reload` và `systemctl --user restart mcp-gdrive-rag` |
+| `docker compose up` báo `port is already allocated` | Bản chạy thẳng bằng systemd, hoặc một chương trình khác, đang giữ cổng 8765 | Bản systemd: `systemctl --user disable --now mcp-gdrive-rag`. Chỉ chạy một trong hai cách |
+| `systemctl --user status mcp-gdrive-rag` báo lỗi khi khởi động | Chưa tạo `~/.mcp-gdrive-rag/.venv`, hoặc thiếu thư mục ở bước 3 của cách chạy thứ hai | Xem `journalctl --user -u mcp-gdrive-rag -n 100`; làm lại bước 3 và 4 của cách chạy thứ hai, rồi `systemctl --user restart mcp-gdrive-rag` |
 | Dịch vụ systemd dừng khi bạn thoát SSH | Chưa bật linger cho tài khoản | Chạy một lần `sudo loginctl enable-linger "$USER"` |
 | `python -m gdrive_rag.ocr` báo `OCR self-test failed` | Thiếu `tesseract` hoặc dữ liệu tiếng Việt, tiếng Anh | Cài lại các gói ở bước 2 của "Cách chạy thứ hai" trong [README.md](../README.md#cách-chạy-thứ-hai-chạy-thẳng-trên-vps-không-dùng-docker) |
 

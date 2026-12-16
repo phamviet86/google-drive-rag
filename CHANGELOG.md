@@ -2,13 +2,18 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/). The install guide for the owner is `README.md` (Vietnamese).
 
-## [Unreleased]
+## [0.7.0] - 2026-12-16
 
-Tóm tắt: README được viết lại theo khung chuẩn, vẫn giữ đủ hướng dẫn cài đặt và sử dụng; phần tra cứu chuyển sang `docs/` (cấu hình, công cụ MCP, xử lý sự cố) và có thêm `SECURITY.md`. Không thay đổi mã, không đọc lại tệp và không tính lại dữ liệu ý nghĩa.
+Tóm tắt: README được viết lại theo khung chuẩn, vẫn giữ đủ hướng dẫn cài đặt và sử dụng; phần tra cứu chuyển sang `docs/` (cấu hình, công cụ MCP, xử lý sự cố) và có thêm `SECURITY.md`. Các thư mục cài đặt theo chuẩn chung cho dịch vụ MCP: bản Docker dùng tệp `compose.yaml` và ổ dữ liệu `mcp-gdrive-rag-data`; cách chạy thứ hai dùng `~/.mcp-gdrive-rag` (chương trình), `~/.config/mcp-gdrive-rag` (thiết lập và `secrets`) và `~/.local/share/mcp-gdrive-rag` (dữ liệu, thứ cần sao lưu). Đây là cài mới: không có hướng dẫn chuyển từ bản cài cũ. Không đọc lại tệp và không tính lại dữ liệu ý nghĩa.
 
 ### Changed
 
 - Docs: README rewritten to the house README framework (purpose line, CI badge, capabilities, requirements, install, quick start, usage, configuration, security, troubleshooting, documentation map, contributing, license). It keeps the complete install and usage steps: Docker and the direct systemd run ("Cách chạy thứ hai"), Google access, client keys, "Kết nối với agent" for Claude Code, Codex, Antigravity and other clients, sources, path rules and upgrades. Reference material moved to `docs/configuration.md` (every `GDRAG_*` variable with its default), `docs/tools.md` (every MCP tool, including the seven admin tools) and `docs/troubleshooting.md` (symptom, cause, fix, including HTTP 400, 401, 403, 421, 429 and 503). New `SECURITY.md`: supported versions, how to report, network exposure, client keys, source and admin tools, where secrets live. The README no longer says an OAuth client given through `GDRAG_GOOGLE_CREDENTIALS` can be signed in with `setup`: while that variable is set, `setup` and `auth google` refuse to change Google access.
+- Folder layout follows MCP service layout v1. Installs are fresh; there is no migration code and no upgrade path from an earlier install.
+- Default data dir is `$XDG_DATA_HOME/mcp-gdrive-rag` (`~/.local/share/mcp-gdrive-rag` when `XDG_DATA_HOME` is unset or not absolute) instead of `~/.gdrive-rag`. `--data-dir` and `GDRAG_DATA_DIR` still take precedence; Docker still uses `/data`.
+- Docker: `docker-compose.yml` renamed to `compose.yaml`. The data volume is now `mcp-gdrive-rag-data` (explicit name); the pinned legacy name `google-drive-rag_gdrive-rag-data` is gone, so an index in the old volume is not used.
+- `deploy/mcp-gdrive-rag.service`: runs `~/.mcp-gdrive-rag/.venv/bin/gdrive-rag` with working directory `~/.mcp-gdrive-rag`, `GDRAG_DATA_DIR=%h/.local/share/mcp-gdrive-rag`, `GDRAG_SECRETS_DIR=%h/.config/mcp-gdrive-rag/secrets` and `EnvironmentFile=-%h/.config/mcp-gdrive-rag/service.env`; installed with `systemctl --user link` from its copy in `~/.mcp-gdrive-rag`. Logs stay in journald.
+- README direct install: creates the runtime, config (0700), secrets (0700) and data folders, installs the venv in `~/.mcp-gdrive-rag`, keeps the Google JSON in `~/.config/mcp-gdrive-rag/secrets`, and adds a `gdrive-rag` shell function that runs the CLI with `service.env` and the secrets folder. Backup notes name the Docker volume and `~/.local/share/mcp-gdrive-rag`. The Codex key file moved from `~/.config/mcp-gdrive-rag/codex.env` to `~/.codex/mcp-gdrive-rag.env` (client keys stay with the client). The section "Cập nhật từ bản cài cũ tên google-drive-rag" is removed.
 
 ## [0.6.0] - 2026-12-16
 

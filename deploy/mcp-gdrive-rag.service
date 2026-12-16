@@ -1,13 +1,17 @@
-# systemd user unit for running mcp-gdrive-rag directly on the host (no Docker).
-# README "Cách chạy thứ hai" has the steps. In short, as the user who owns the checkout:
-#   mkdir -p ~/.config/systemd/user
-#   cp ~/mcp-gdrive-rag/deploy/mcp-gdrive-rag.service ~/.config/systemd/user/
+# systemd user unit for running mcp-gdrive-rag directly on the host (no Docker), laid out per
+# MCP service layout v1. README "Cách chạy thứ hai" has the steps. Folders (%h = home):
+#   ~/mcp-gdrive-rag                     source clone, install/update only (never written by the app)
+#   ~/.mcp-gdrive-rag                    runtime: .venv and this unit's copy; disposable
+#   ~/.config/mcp-gdrive-rag             (0700) service.env (0600) and secrets/ (0700)
+#   ~/.local/share/mcp-gdrive-rag        data: config.json, google/, api_keys.json, index; back up
+# Install, as the user who owns these folders:
+#   cp ~/mcp-gdrive-rag/deploy/mcp-gdrive-rag.service ~/.mcp-gdrive-rag/
+#   systemctl --user link ~/.mcp-gdrive-rag/mcp-gdrive-rag.service
 #   systemctl --user daemon-reload
 #   systemctl --user enable --now mcp-gdrive-rag
 #   sudo loginctl enable-linger "$USER"   # once: start at boot and keep running after logout
-# %h is the user's home folder. The checkout is ~/mcp-gdrive-rag (with its .venv) and the data
-# folder is ~/.gdrive-rag; change both paths below if yours differ. Optional GDRAG_* settings go
-# in ~/.config/mcp-gdrive-rag/service.env (one NAME=value per line, mode 600); see .env.example.
+# Logs go to journald: journalctl --user -u mcp-gdrive-rag
+# Optional GDRAG_* settings go in ~/.config/mcp-gdrive-rag/service.env (NAME=value per line).
 # Do not run this and the Docker container at the same time: both use 127.0.0.1:8765.
 [Unit]
 Description=mcp-gdrive-rag (MCP search over Google Drive)
@@ -16,10 +20,12 @@ After=network-online.target
 
 [Service]
 Type=simple
-WorkingDirectory=%h/mcp-gdrive-rag
+WorkingDirectory=%h/.mcp-gdrive-rag
 EnvironmentFile=-%h/.config/mcp-gdrive-rag/service.env
-Environment=PATH=%h/mcp-gdrive-rag/.venv/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=%h/mcp-gdrive-rag/.venv/bin/gdrive-rag --data-dir %h/.gdrive-rag serve --host 127.0.0.1 --port 8765
+Environment=PATH=%h/.mcp-gdrive-rag/.venv/bin:/usr/local/bin:/usr/bin:/bin
+Environment=GDRAG_DATA_DIR=%h/.local/share/mcp-gdrive-rag
+Environment=GDRAG_SECRETS_DIR=%h/.config/mcp-gdrive-rag/secrets
+ExecStart=%h/.mcp-gdrive-rag/.venv/bin/gdrive-rag serve --host 127.0.0.1 --port 8765
 Restart=on-failure
 RestartSec=5
 

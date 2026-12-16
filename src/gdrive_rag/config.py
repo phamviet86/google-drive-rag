@@ -141,13 +141,25 @@ class Settings:
         }
 
 
+APP_NAME = "mcp-gdrive-rag"
+
+
+def default_data_dir() -> Path:
+    """``$XDG_DATA_HOME/mcp-gdrive-rag``; ``~/.local/share`` when XDG_DATA_HOME is unset,
+    empty or relative (the XDG base directory rule)."""
+    xdg = os.environ.get("XDG_DATA_HOME", "")
+    base = Path(xdg) if xdg and Path(xdg).is_absolute() else Path.home() / ".local" / "share"
+    return (base / APP_NAME).resolve()
+
+
 def resolve_data_dir(value: str | Path | None = None) -> Path:
+    """``--data-dir``, then ``GDRAG_DATA_DIR``, else ``default_data_dir()``."""
     if value:
         return Path(value).expanduser().resolve()
     env = os.environ.get("GDRAG_DATA_DIR")
     if env:
         return Path(env).expanduser().resolve()
-    return (Path.home() / ".gdrive-rag").resolve()
+    return default_data_dir()
 
 
 def load_settings(data_dir: str | Path | None = None, *, use_env: bool = True) -> Settings:
