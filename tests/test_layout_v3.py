@@ -28,6 +28,7 @@ from gdrive_rag.local import ROOT_NESTED, default_local_backend
 from gdrive_rag.server import apply_environment
 from gdrive_rag.service import Service
 
+REPO = Path(__file__).resolve().parent.parent
 FAKE_KEY = "sk-fake-test-key-not-real-0000000000"
 SERVICE_ACCOUNT = json.dumps(
     {
@@ -122,6 +123,18 @@ def test_embedding_key_file_wins_and_is_never_stored(
     assert settings.public()["embedding_api_key"] == "set"
     assert FAKE_KEY not in json.dumps(settings.public())
     assert not (data / "config.json").exists() or FAKE_KEY not in (data / "config.json").read_text()
+
+
+def test_empty_embedding_key_file_falls_back_to_the_stored_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What the comment on this secret in compose.yaml says."""
+    owner_secret(monkeypatch, tmp_path / "owner", "embedding-api-key", "")
+    data = tmp_path / "data"
+    assert not load_settings(data).embeddings_enabled
+    put(data / "config.json", json.dumps({"embedding_api_key": FAKE_KEY}))
+    settings = load_settings(data)
+    assert settings.embeddings_enabled and not settings.embedding_key_from_secret
 
 
 def test_service_account_file_is_read_in_place(
@@ -286,3 +299,18 @@ def test_unreadable_secret_file_is_reported(
         apply_environment(Service(lambda: load_settings(tmp_path / "data")))
     assert "embedding-api-key secret file cannot be read by this user" in caplog.text
     assert FAKE_KEY not in caplog.text
+
+
+def test_owner_documents_and_build_output_are_ignored() -> None:
+    """``./local`` is the default document folder of compose.yaml, and the repository is public."""
+    git = (REPO / ".gitignore").read_text(encoding="utf-8").splitlines()
+    assert {"/local/", "build/", "*.egg-info/"} <= set(git)
+    docker = (REPO / ".dockerignore").read_text(encoding="utf-8").splitlines()
+    assert {"local", "build", "**/*.egg-info"} <= set(docker)
+
+
+def test_user_unit_names_no_system_only_target() -> None:
+    """The systemd user manager has no network-online.target, so waiting for it does nothing."""
+    unit = (REPO / "deploy" / "mcp-gdrive-rag.service").read_text(encoding="utf-8")
+    directives = [line for line in unit.splitlines() if not line.startswith("#")]
+    assert "network-online.target" not in "\n".join(directives)

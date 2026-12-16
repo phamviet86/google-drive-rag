@@ -21,9 +21,9 @@ Trang này liệt kê mọi biến `GDRAG_*` của mcp-gdrive-rag, giá trị m�
 - Với Docker, biến môi trường đến từ tệp `.env` cạnh `compose.yaml` (mẫu: `.env.example`). Với cách chạy thứ hai, chúng đến từ `~/.config/mcp-gdrive-rag/service.env`, cộng các biến `GDRAG_DATA_DIR`, `GDRAG_SECRETS_DIR` và `GDRAG_CACHE_DIR` ghi sẵn trong tệp dịch vụ systemd. Một biến để trống được coi như không đặt.
 - Khóa bí mật không bao giờ là biến môi trường: chúng là tệp ([Tệp khóa bí mật](#tệp-khóa-bí-mật)).
 - Lệnh `setup`, các lệnh quản trị (`source`, `auth`, `embedding`, `config import-env`) và công cụ quản trị ghi vào `config.json`. Chúng từ chối thay đổi mà một biến môi trường đặt giá trị khác, và nói tên biến đó.
-- `GDRAG_GOOGLE_AUTH` có giá trị, hoặc tệp khóa `google-credentials` có nội dung, thì khóa quyền Google: `setup`, `auth remove` và các công cụ Google đều từ chối đổi. Riêng khi tệp đó là tệp OAuth "Desktop app", `auth google` (không kèm tham số) vẫn đăng nhập bằng chính tệp đó.
+- `GDRAG_GOOGLE_AUTH` có giá trị, hoặc tệp khóa `google-credentials` có nội dung, thì khóa quyền Google: `setup`, `auth remove`, `auth google` kèm tệp và các công cụ Google đều từ chối đổi. Riêng khi tệp `google-credentials` là tệp OAuth "Desktop app" và không đặt `GDRAG_GOOGLE_AUTH`, `auth google` (không kèm tham số) vẫn đăng nhập bằng chính tệp đó. Muốn bỏ khóa này, làm trống tệp (hoặc xóa dòng `GDRAG_GOOGLE_AUTH`) rồi khởi động lại dịch vụ.
 - `setup --yes` dùng giá trị của môi trường nhưng không chép chúng vào `config.json`; `config import-env` chép chúng và liệt kê các dòng `.env` có thể để trống. Tệp khóa không bao giờ bị chép.
-- `sync_status` (lệnh `status`), mục `settings_from`, cho biết mỗi mục lấy từ `environment (GDRAG_…)`, `stored` hay `default`, không bao giờ in giá trị.
+- `sync_status` (lệnh `status`), mục `settings_from`, cho biết mỗi mục lấy từ `environment (GDRAG_…)`, `secret file (<tên tệp>)`, `stored` hay `default`, không bao giờ in giá trị.
 
 ## Tệp khóa bí mật
 
@@ -31,8 +31,8 @@ Dịch vụ đọc hai tệp khóa, mỗi tệp một giá trị. Tệp trống 
 
 | Tệp | Nội dung |
 | --- | --- |
-| `embedding-api-key` | Khóa API của dịch vụ tính dữ liệu ý nghĩa (embedding). Trống thì chỉ tìm theo từ. Khóa trong tệp không bị gắn với một địa chỉ, nhưng khi tệp có khóa thì không đổi được sang địa chỉ khác bằng lệnh hay công cụ. Không bao giờ chép vào `config.json` |
-| `google-credentials` | Tệp JSON quyền Google. Tệp tài khoản dịch vụ được dùng ngay (`GDRAG_GOOGLE_AUTH` tự thành `service_account`); tệp OAuth "Desktop app" được dùng để đăng nhập bằng `auth google`, và mã đăng nhập (`token.json`) lưu trong thư mục dữ liệu. Dịch vụ đọc tệp tại chỗ, không chép |
+| `embedding-api-key` | Khóa API của dịch vụ tính dữ liệu ý nghĩa (embedding). Tệp trống thì dịch vụ dùng khóa đã lưu bằng lệnh hoặc công cụ, nếu có; không có khóa nào thì chỉ tìm theo từ. Khóa trong tệp không bị gắn với một địa chỉ, nhưng khi tệp có khóa thì không đổi được khóa, không xóa được khóa và không đổi được sang máy chủ khác bằng lệnh hay công cụ (làm trống tệp rồi khởi động lại trước). "Máy chủ khác" nghĩa là khác giao thức, tên máy hoặc cổng; chỉ đổi phần đường dẫn của địa chỉ thì vẫn được. Không bao giờ chép vào `config.json` |
+| `google-credentials` | Tệp JSON quyền Google. Tệp tài khoản dịch vụ được dùng ngay (`google_auth` tự là `service_account` khi không đặt `GDRAG_GOOGLE_AUTH`); tệp OAuth "Desktop app" được dùng để đăng nhập bằng `auth google`, và mã đăng nhập (`token.json`) lưu trong thư mục dữ liệu. Dịch vụ đọc tệp tại chỗ, không chép |
 
 Dịch vụ tìm mỗi tệp theo thứ tự sau và dùng chỗ đầu tiên có tệp không trống:
 
@@ -58,7 +58,7 @@ Khóa lưu bằng lệnh hoặc công cụ gắn với địa chỉ nó được
 | Biến | Mặc định | Ý nghĩa |
 | --- | --- | --- |
 | `GDRAG_GOOGLE_AUTH` | `none` | Cách đọc Drive: `none`, `service_account` hoặc `oauth`. Thường không cần đặt, vì `setup` và `auth google` tự ghi |
-| `GDRAG_DRIVE_LINKS` | trống | Link Drive hoặc `local:<đường dẫn>`, ngăn cách bằng dấu cách hoặc dấu phẩy. Được thêm làm nguồn mỗi lần khởi động; nguồn ghi ở đây không bỏ được bằng lệnh hay công cụ |
+| `GDRAG_DRIVE_LINKS` | trống | Link Drive hoặc `local:<đường dẫn>`, ngăn cách bằng dấu cách hoặc dấu phẩy (trong `service.env` của cách chạy thứ hai chỉ dùng dấu phẩy, vì lệnh tắt `gdrive-rag` đọc tệp đó bằng shell). Được thêm làm nguồn mỗi lần khởi động; nguồn ghi ở đây không bỏ được bằng lệnh hay công cụ |
 
 ## Đọc tài liệu và lịch đọc
 
@@ -72,9 +72,18 @@ Khóa lưu bằng lệnh hoặc công cụ gắn với địa chỉ nó được
 
 | Biến | Mặc định | Ý nghĩa |
 | --- | --- | --- |
-| `GDRAG_HOST` | `127.0.0.1`; `0.0.0.0` trong Docker | Địa chỉ mà `gdrive-rag serve` nghe. Trong Docker, `compose.yaml` chỉ mở cổng ra `127.0.0.1:8765` của VPS |
-| `GDRAG_PORT` | `8765` | Cổng mà `gdrive-rag serve` nghe. Cũng đặt được bằng `serve --host` và `serve --port` |
+| `GDRAG_HOST` | `127.0.0.1`; `0.0.0.0` trong Docker | Địa chỉ mà `gdrive-rag serve` nghe; cờ `serve --host` thắng biến này. Để trống nghĩa là không đặt. Với Docker, đừng đặt trong `.env`: container phải nghe `0.0.0.0` thì cổng mà `compose.yaml` mở ra `127.0.0.1:8765` của VPS mới nhận được kết nối. Với cách chạy thứ hai, tệp dịch vụ systemd truyền sẵn `--host 127.0.0.1`, nên giá trị trong `service.env` không có tác dụng |
+| `GDRAG_PORT` | `8765` | Cổng mà `gdrive-rag serve` nghe; cờ `serve --port` thắng biến này. Để trống nghĩa là không đặt; giá trị không phải số từ 0 đến 65535 chỉ làm `serve` dừng với lỗi, các lệnh khác vẫn chạy. Với Docker, giá trị sai làm container khởi động lại liên tục cho đến khi bạn sửa `.env` và chạy `sudo docker compose up -d`, nên đừng đặt trong `.env`: cổng mở trên VPS và kiểm tra sức khỏe của container cố định ở 8765 (khi thử, đặt `18765` làm container báo `unhealthy` và `curl` không kết nối được). Với cách chạy thứ hai, tệp dịch vụ truyền sẵn `--port 8765`, nên giá trị trong `service.env` không có tác dụng |
 | `GDRAG_ALLOWED_HOSTS` | trống | Tên máy (Host) thêm vào `127.0.0.1`, `localhost` và `[::1]`, ngăn cách bằng dấu phẩy, viết thường. `ten.mien` chỉ khớp đúng Host đó không kèm cổng (tên mà đường hầm hay proxy gửi tới); `ten.mien:*` khớp mọi cổng. Mỗi mục cũng cho phép nguồn gốc (Origin) `http://` và `https://` của nó |
+
+Muốn Docker mở cổng khác trên VPS, tạo tệp `compose.override.yaml` cạnh `compose.yaml` (đã thử với cổng 18765), rồi chạy `sudo docker compose up -d`. Dòng `!override` thay danh sách cổng của `compose.yaml` thay vì thêm vào, và cần Docker Compose 2.24.4 trở lên (kiểm tra bằng `docker compose version`). Địa chỉ của agent và lệnh `curl` đổi theo cổng mới.
+
+```yaml
+services:
+  gdrive-rag:
+    ports: !override
+      - "127.0.0.1:18765:8765"
+```
 
 ## Thư mục và công cụ quản trị
 
@@ -96,7 +105,7 @@ Hai biến này do Docker Compose đọc từ `.env`; dịch vụ không thấy 
 | Biến | Mặc định | Ý nghĩa |
 | --- | --- | --- |
 | `GDRAG_LOCAL_HOST_DIR` | `./local` | Thư mục trên VPS được gắn chỉ đọc vào `/local` trong container. Tệp cần quyền 644 và thư mục 755 để người dùng số 10001 đọc được. Dịch vụ không thấy đường dẫn này nên không tự kiểm tra được: đừng đặt nó là `/`, thư mục nhà hay một thư mục chứa `~/mcp-gdrive-rag` |
-| `GDRAG_MEMORY_LIMIT` | `8g` | Trần bộ nhớ của container (ví dụ `4g`); một tệp quá lớn chỉ làm dịch vụ khởi động lại, không làm treo VPS |
+| `GDRAG_MEMORY_LIMIT` | `8g` | Trần bộ nhớ của container (ví dụ `4g`). Đặt thấp hơn RAM của VPS để chừa bộ nhớ cho hệ thống. Tiến trình có thể bị dừng khi vượt trần. Trên máy có RAM từ 8 GB trở xuống, `8g` không giới hạn được gì (khi thử, Docker hiện cả RAM của máy là trần): đặt giá trị thấp hơn RAM |
 
 ## Thiết lập chỉ lưu trong config.json
 
@@ -112,7 +121,7 @@ Dịch vụ theo bố cục MCP service layout v3: mỗi loại dữ liệu mộ
 | Thiết lập bạn sửa | `~/.config/mcp-gdrive-rag/service.env` (thư mục 0700, tệp 0600) | `.env` cạnh `compose.yaml` | Có |
 | Khóa bí mật | `~/.config/mcp-gdrive-rag/secrets/` (0700; `embedding-api-key`, `google-credentials`, mỗi tệp 0600), đưa vào dịch vụ qua `LoadCredential=` | `./secrets/` trên VPS, Compose secrets gắn ở `/run/secrets/<tên>` | Có, giữ kín |
 | Dữ liệu | `~/.local/share/mcp-gdrive-rag/` (0700) | Ổ Docker `mcp-gdrive-rag-data` ở `/data` | Có, thứ chính cần sao lưu |
-| Trạng thái | `~/.local/state/mcp-gdrive-rag/`: systemd tạo, dịch vụ để trống | Không có | Không |
+| Trạng thái | `~/.local/state/mcp-gdrive-rag/`: bạn tạo ở bước 3 (nếu thiếu, systemd có thể biến nó thành liên kết tới thư mục thiết lập), dịch vụ để trống | Không có | Không |
 | Bộ nhớ đệm | `~/.cache/mcp-gdrive-rag/work/` | `/cache/work/` trong lớp ghi của container | Không |
 | Tệp lúc chạy | `$XDG_RUNTIME_DIR/mcp-gdrive-rag/`: systemd tạo, dịch vụ để trống | Không có | Không |
 | Nhật ký | journald: `journalctl --user -u mcp-gdrive-rag`; `~/.local/state/log/mcp-gdrive-rag/` để trống | Trình ghi `local` của Docker (tối đa 100 MB): `sudo docker compose logs gdrive-rag` | Không |
@@ -123,6 +132,6 @@ Trong thư mục dữ liệu:
 | --- | --- |
 | `index.sqlite3` | Chỉ mục: tài liệu, đoạn văn, vector |
 | `config.json` | Thiết lập do lệnh và công cụ ghi, quyền 0600 |
-| `google/token.json` | Mã đăng nhập Gmail do lệnh `auth google` lấy về, quyền 0600. `service_account.json` và `client_secret.json` chỉ có khi bạn nhập tệp bằng `auth google --service-account` hoặc `--oauth-client` |
+| `google/token.json` | Mã đăng nhập Gmail do lệnh `auth google` hoặc công cụ `google_auth_finish` lấy về, quyền 0600. `service_account.json` và `client_secret.json` chỉ có khi bạn nhập tệp bằng `setup`, `auth google --service-account` hoặc `--oauth-client`, hoặc bằng công cụ quản trị |
 | `api_keys.json` | Khóa của agent: mã, tên, bản băm SHA-256, thời điểm tạo, dùng lần cuối, thu hồi; quyền 0600, không bao giờ có khóa thật |
 | `sync.lock`, `sync.running`, `.config.lock`, `.api_keys.lock` | Khóa tệp, đặt cạnh dữ liệu mà chúng bảo vệ |

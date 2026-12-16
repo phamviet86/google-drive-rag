@@ -8,8 +8,9 @@ services:
     image: mcp-gdrive-rag:local
     restart: unless-stopped
     init: true  # reaps LibreOffice child processes and forwards stop signals
-    # Memory ceiling: an unusually large file can then only restart this service, not exhaust the
-    # host. Change it with GDRAG_MEMORY_LIMIT in .env (for example 4g).
+    # Memory ceiling of the container: a process that goes over it can be killed. Set it below the
+    # machine's RAM to leave room for the host: on a machine with 8 GB or less, set
+    # GDRAG_MEMORY_LIMIT in .env (for example 4g).
     mem_limit: ${GDRAG_MEMORY_LIMIT:-8g}
     memswap_limit: ${GDRAG_MEMORY_LIMIT:-8g}
     # Logs go to stdout/stderr only (read them with: sudo docker compose logs). The local driver
@@ -39,7 +40,8 @@ services:
 
 secrets:
   embedding-api-key:
-    # The embedding endpoint's API key (one line), e.g. an OpenRouter key; empty = full-text only.
+    # The embedding endpoint's API key (one line), e.g. an OpenRouter key. An empty file
+    # falls back to the key stored by a command or tool, if any; with no key, full-text search only.
     name: mcp-gdrive-rag-embedding-api-key
     file: ./secrets/embedding-api-key
   google-credentials:

@@ -1,5 +1,7 @@
 import json
+import os
 import stat
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -19,6 +21,8 @@ FAKE_KEY = {
 def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in (
         "GDRAG_DATA_DIR",
+        "GDRAG_HOST",
+        "GDRAG_PORT",
         "GDRAG_EMBEDDING_API_KEY",
         "GDRAG_EMBEDDING_BASE_URL",
         "GDRAG_EMBEDDING_MODEL",
@@ -79,6 +83,68 @@ def test_bad_inputs_exit_2(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -
         main(["--data-dir", data, "--json", "auth", "google", "--service-account", str(bad)]) == 2
     )
     assert "not a service-account key" in capsys.readouterr().out
+
+
+@pytest.fixture()
+def served(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, int]]:
+    """The addresses ``serve`` was asked to listen on; no server is started."""
+    calls: list[tuple[str, int]] = []
+    monkeypatch.setattr(
+        "gdrive_rag.server.serve", lambda _data, host, port: calls.append((host, port))
+    )
+    return calls
+
+
+@pytest.mark.parametrize("empty", ["", "  "])
+def test_empty_host_and_port_mean_not_set(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, served: list[tuple[str, int]], empty: str
+) -> None:
+    monkeypatch.setenv("GDRAG_HOST", empty)
+    monkeypatch.setenv("GDRAG_PORT", empty)
+    data = str(tmp_path / "d")
+    assert main(["--data-dir", data, "key", "list"]) == 0
+    assert main(["--data-dir", data, "serve"]) == 0
+    assert served == [("127.0.0.1", 8765)]
+
+
+@pytest.mark.parametrize(("host", "expected"), [(None, "0.0.0.0"), ("", "0.0.0.0"), ("::", "::")])
+def test_docker_command_keeps_its_default_host(
+    tmp_path: Path, host: str | None, expected: str
+) -> None:
+    dockerfile = (Path(__file__).parent.parent / "Dockerfile").read_text(encoding="utf-8")
+    command = json.loads(dockerfile.rsplit("\nCMD ", 1)[1])
+    fake = tmp_path / "gdrive-rag"
+    fake.write_text('#!/bin/sh\necho "$@"\n')
+    fake.chmod(0o755)
+    env = {"PATH": f"{tmp_path}{os.pathsep}{os.defpath}"}
+    if host is not None:
+        env["GDRAG_HOST"] = host
+    result = subprocess.run(command, env=env, capture_output=True, text=True, check=True)
+    assert result.stdout.split() == ["serve", "--host", expected]
+
+
+@pytest.mark.parametrize("bad", ["abc", "87.65", "-1", "70000"])
+def test_invalid_port_stops_only_serve(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    served: list[tuple[str, int]],
+    bad: str,
+) -> None:
+    monkeypatch.setenv("GDRAG_PORT", bad)
+    data = str(tmp_path / "d")
+    assert main(["--data-dir", data, "key", "list"]) == 0
+    capsys.readouterr()
+    assert main(["--data-dir", data, "serve"]) == 2
+    out = capsys.readouterr().out
+    assert "GDRAG_PORT must be a port number" in out
+    assert bad not in out  # it may be a key pasted into the wrong line
+    assert served == []
+    assert main(["--data-dir", data, "serve", "--port", "9000"]) == 0  # the flag wins
+    monkeypatch.setenv("GDRAG_HOST", "0.0.0.0")
+    monkeypatch.setenv("GDRAG_PORT", "8800")
+    assert main(["--data-dir", data, "serve"]) == 0
+    assert served == [("127.0.0.1", 9000), ("0.0.0.0", 8800)]
 
 
 def test_search_command_with_folder_and_file(

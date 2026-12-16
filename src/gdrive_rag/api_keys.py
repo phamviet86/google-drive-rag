@@ -49,6 +49,10 @@ PER_KEY_THRESHOLD = 5
 UNKNOWN_THRESHOLD = 30
 UNKNOWN_RETRY_S = 60
 MAX_RETRY_S = 300
+# Failures kept per window: just enough to reach the largest answer, so a flood of failures costs
+# no more memory or arithmetic than that.
+PER_KEY_KEPT = PER_KEY_THRESHOLD + MAX_RETRY_S.bit_length() + 1
+UNKNOWN_KEPT = UNKNOWN_THRESHOLD + 1
 REALM = 'Bearer realm="mcp"'
 
 
@@ -172,15 +176,17 @@ class KeyStore:
         ]
 
     def revoke(self, ref: str) -> dict[str, Any] | None:
-        """Revoke the active key whose id (with or without ``gdr_``) or name is ``ref``."""
+        """Revoke the active key whose id (with or without ``gdr_``) or name is ``ref``. A name may
+        look like an id: the id of any key, active or revoked, wins over a name."""
         wanted = ref.strip()
         bare = wanted[len(PREFIX) + 1 :] if wanted.startswith(f"{PREFIX}_") else wanted
         with self._locked():
             keys = self._read()
-            for row in keys:
-                if row.get("revoked_at"):
-                    continue
-                if row.get("id") == bare or row.get("name") == wanted:
+            matches = [row for row in keys if row.get("id") == bare] or [
+                row for row in keys if row.get("name") == wanted
+            ]
+            for row in matches:
+                if not row.get("revoked_at"):
                     row["revoked_at"] = _now()
                     self._write(keys)
                     return {"key_id": f"{PREFIX}_{row['id']}", "name": row.get("name")}
@@ -202,7 +208,7 @@ class FailedAttemptLimiter:
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         self.clock = clock
         self.per_key: dict[str, deque[float]] = {}
-        self.unknown: deque[float] = deque()
+        self.unknown: deque[float] = deque(maxlen=UNKNOWN_KEPT)
         self._guard = threading.Lock()
 
     def _trim(self, window: deque[float], now: float) -> None:
@@ -213,7 +219,7 @@ class FailedAttemptLimiter:
         """Record a failure of an existing key id; Retry-After seconds once over the limit."""
         with self._guard:
             now = self.clock()
-            window = self.per_key.setdefault(key_id, deque())
+            window = self.per_key.setdefault(key_id, deque(maxlen=PER_KEY_KEPT))
             self._trim(window, now)
             window.append(now)
             over = len(window) - PER_KEY_THRESHOLD
@@ -314,12 +320,24 @@ def redact(text: str) -> str:
 
 
 class RedactSecrets(logging.Filter):
-    """Rewrites a record's message so no client key or bearer value reaches a log."""
+    """Rewrites a record's message and traceback so no client key or bearer value reaches a
+    log."""
+
+    formatter = logging.Formatter()
 
     def filter(self, record: logging.LogRecord) -> bool:
+        if record.exc_info and not record.exc_text:
+            record.exc_text = self.formatter.formatException(record.exc_info)
+        if record.exc_text:  # handlers print this text instead of formatting exc_info again
+            record.exc_text = redact(record.exc_text)
+        if record.stack_info:
+            record.stack_info = redact(record.stack_info)
         try:
             message = record.getMessage()
         except Exception:
+            # logging would print the raw arguments in its own error report
+            record.msg = "log message dropped: its arguments do not fit its format"
+            record.args = None
             return True
         cleaned = redact(message)
         if cleaned != message:

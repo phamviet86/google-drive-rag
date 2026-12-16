@@ -12,6 +12,8 @@ dist/
 # Runtime data, tokens and secrets: never commit
 data/
 /secrets/
+# Default host folder of local: sources (compose.yaml): the owner's documents
+/local/
 .env
 *.sqlite3
 *.sqlite3-*

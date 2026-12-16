@@ -13,6 +13,7 @@
 #   ~/.local/state/log/mcp-gdrive-rag        file logs: unused, logs go to journald
 #   $XDG_RUNTIME_DIR/mcp-gdrive-rag          runtime files: unused (RuntimeDirectory=)
 # Install, as the user who owns these folders:
+#   mkdir -p -m 700 ~/.local/state/mcp-gdrive-rag   # before the first start, see below
 #   cp ~/mcp-gdrive-rag/deploy/mcp-gdrive-rag.service ~/.mcp-gdrive-rag/
 #   systemctl --user link ~/.mcp-gdrive-rag/mcp-gdrive-rag.service
 #   systemctl --user daemon-reload
@@ -21,14 +22,20 @@
 # Logs go to journald: journalctl --user -u mcp-gdrive-rag
 # Secrets reach the service as files: LoadCredential= copies each one into
 # $CREDENTIALS_DIRECTORY, and the service reads them there. Both files must exist (empty is fine).
-# Whether LoadCredential= works in a user unit depends on the host's systemd: if the service
-# fails to start with result "credentials", delete the two LoadCredential= lines; the service then
-# reads the same files from GDRAG_SECRETS_DIR.
+# This worked in a user unit in an Ubuntu 24.04 container (systemd 255). If the service fails to start with status
+# 243/CREDENTIALS, first check that both files exist and that this user can read them: a missing or
+# unreadable file gives that same status. Only if both are fine, delete the two LoadCredential=
+# lines; the service then reads the same files from GDRAG_SECRETS_DIR.
+# State folder: when it is missing and ~/.config/mcp-gdrive-rag exists, systemd 254 and later
+# assume an upgrade from an older systemd and make it a symlink to that config folder. This
+# happens before any Exec line runs, so the unit cannot prevent it while it has StateDirectory=:
+# create the folder first. The service stores no state, so an existing link is harmless; to replace
+# it: stop the service, rm ~/.local/state/mcp-gdrive-rag (no trailing slash: only the link goes),
+# run the mkdir above, start the service.
+# Network: the user manager has no network-online.target, so this unit cannot wait for it.
 # Do not run this and the Docker container at the same time: both use 127.0.0.1:8765.
 [Unit]
 Description=mcp-gdrive-rag (MCP search over Google Drive)
-Wants=network-online.target
-After=network-online.target
 
 [Service]
 Type=simple

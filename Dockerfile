@@ -46,4 +46,6 @@ VOLUME ["/data"]
 EXPOSE 8765
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
   CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/healthz', timeout=4)"
-CMD ["gdrive-rag", "serve"]
+# An empty GDRAG_HOST= in .env replaces the ENV value above and means "not set": inside the
+# container the default must stay 0.0.0.0, or the published port reaches nothing.
+CMD ["sh", "-c", "exec gdrive-rag serve --host \"${GDRAG_HOST:-0.0.0.0}\""]
