@@ -11,7 +11,7 @@ from typing import Any
 
 import anyio
 import pytest
-from helpers import FakeDrive
+from helpers import FakeDrive, owner_secret
 
 from gdrive_rag import config as cfg
 from gdrive_rag import netcheck
@@ -196,7 +196,7 @@ def test_key_set_under_env_address_is_not_sent_to_the_default(
 
 
 def test_environment_key_is_not_bound(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("GDRAG_EMBEDDING_API_KEY", KEY)
+    owner_secret(monkeypatch, tmp_path / "owner", "embedding-api-key", KEY)
     monkeypatch.setenv("GDRAG_EMBEDDING_BASE_URL", "https://other.example/v1")
     settings = load_settings(tmp_path / "d")
     assert settings.embeddings_enabled and settings.embedding_warning is None

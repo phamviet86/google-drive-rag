@@ -1,5 +1,5 @@
-# MCP service layout v2: one name (mcp-gdrive-rag) for the project, image and data volume, so
-# nothing depends on the folder name. Needs Docker Engine 28+ (Compose v2).
+# MCP service layout v3: one name (mcp-gdrive-rag) for the project, image, data volume and
+# secrets, so nothing depends on the folder name. Needs Docker Engine 28+ (Compose v2).
 name: mcp-gdrive-rag
 
 services:
@@ -12,30 +12,43 @@ services:
     # host. Change it with GDRAG_MEMORY_LIMIT in .env (for example 4g).
     mem_limit: ${GDRAG_MEMORY_LIMIT:-8g}
     memswap_limit: ${GDRAG_MEMORY_LIMIT:-8g}
-    # Logs go to stdout/stderr (read them with: sudo docker compose logs). Docker's default keeps
-    # them forever; this keeps at most 3 files of 10 MB.
+    # Logs go to stdout/stderr only (read them with: sudo docker compose logs). The local driver
+    # rotates by default: at most 100 MB per container, as 5 compressed files of 20 MB.
     logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
+      driver: local
+    # Settings only (no secret values): .env is optional.
     env_file:
       - path: .env
         required: false
     ports:
       # Only reachable from the VPS itself (the AI agent runs there; from another computer use an SSH tunnel). Never expose publicly.
       - "127.0.0.1:8765:8765"
+    # The owner's secret files, read at /run/secrets/<name>. Compose bind-mounts each file with its
+    # host owner and mode: make them owned by uid 10001, mode 600. An empty file means "not set".
+    secrets:
+      - source: embedding-api-key
+        target: embedding-api-key
+      - source: google-credentials
+        target: google-credentials
     volumes:
       - data:/data
-      # Credential files (Google JSON, embedding key file): owned by uid 10001, mode 600 each;
-      # mounted read-only.
-      - ./secrets:/secrets:ro
       # Local folder sources: this host folder is seen as /local inside the container
       # (read-only; files must be readable by uid 10001, e.g. mode 644 / folders 755).
       # Change the host folder with GDRAG_LOCAL_HOST_DIR in .env.
       - ${GDRAG_LOCAL_HOST_DIR:-./local}:/local:ro
 
+secrets:
+  embedding-api-key:
+    # The embedding endpoint's API key (one line), e.g. an OpenRouter key; empty = full-text only.
+    name: mcp-gdrive-rag-embedding-api-key
+    file: ./secrets/embedding-api-key
+  google-credentials:
+    # A Google service-account key, or an OAuth "Desktop app" client (then: gdrive-rag auth google).
+    name: mcp-gdrive-rag-google-credentials
+    file: ./secrets/google-credentials
+
 volumes:
   data:
-    # The index, settings and client keys. Back up this volume; a new name means an empty index.
+    # The index, app-written settings, the Google sign-in token and client keys (hashed).
+    # Back up this volume; a new name means an empty index.
     name: mcp-gdrive-rag-data

@@ -94,19 +94,23 @@ Các lệnh chạy trên VPS dùng thư mục `~/mcp-gdrive-rag`. Nếu thư m�
 
    Kết quả: lệnh `docker --version` in ra số phiên bản.
 
-3. Chép tệp JSON quyền Google lên VPS vào thư mục `secrets`. Trên máy của bạn, chạy:
+3. Chép tệp JSON quyền Google lên VPS vào thư mục `secrets`, với đúng tên `google-credentials`. Trên máy của bạn, chạy:
 
    ```bash
    ssh <tài-khoản>@<địa-chỉ-vps> 'mkdir -p ~/mcp-gdrive-rag/secrets'
-   scp <tệp-đã-tải>.json <tài-khoản>@<địa-chỉ-vps>:~/mcp-gdrive-rag/secrets/google.json
+   scp <tệp-đã-tải>.json <tài-khoản>@<địa-chỉ-vps>:~/mcp-gdrive-rag/secrets/google-credentials
    ```
 
-4. Trên VPS, giao tệp đó cho dịch vụ (người dùng số 10001 trong container) và khóa lại để người khác không đọc được:
+4. Trên VPS, ghi khóa OpenRouter vào tệp `secrets/embedding-api-key` (bỏ qua dòng `read` nếu chỉ cần tìm theo từ: tệp trống nghĩa là chưa có khóa), rồi giao cả hai tệp cho dịch vụ (người dùng số 10001 trong container) và khóa lại để người khác không đọc được:
 
    ```bash
    cd ~/mcp-gdrive-rag
-   sudo chown -R 10001:10001 secrets && sudo chmod 600 secrets/google.json
+   touch secrets/embedding-api-key secrets/google-credentials
+   read -rs KEY && printf '%s\n' "$KEY" > secrets/embedding-api-key; unset KEY
+   sudo chown -R 10001:10001 secrets && sudo chmod 700 secrets && sudo chmod 600 secrets/*
    ```
+
+   Dòng `read` chờ bạn dán khóa rồi nhấn Enter; ký tự dán vào không hiện ra và không vào lịch sử lệnh. Cả hai tệp phải có, kể cả khi trống: thiếu một tệp thì container không khởi động. Khóa bí mật chỉ nằm trong các tệp này, không bao giờ trong `.env`; Docker đưa chúng vào container ở `/run/secrets`.
 
 5. Dựng và chạy dịch vụ. Lần đầu mất khoảng 5 đến 15 phút vì phải tải LibreOffice và bộ nhận dạng chữ:
 
@@ -122,11 +126,17 @@ Các lệnh chạy trên VPS dùng thư mục `~/mcp-gdrive-rag`. Nếu thư m�
    sudo docker compose exec gdrive-rag gdrive-rag setup
    ```
 
-   - Câu 1: dán khóa OpenRouter, hoặc nhấn Enter để bỏ qua. Ký tự gõ vào không hiện ra, đó là bình thường. Hai câu tiếp theo (địa chỉ API và model) nhấn Enter để giữ giá trị gợi ý.
-   - Câu 2: gõ `1` nếu dùng tài khoản dịch vụ, `2` nếu dùng đăng nhập Gmail; đường dẫn tệp là `/secrets/google.json`.
+   - Câu 1: nhấn Enter ba lần. Khóa đã nằm trong tệp `secrets/embedding-api-key`, địa chỉ API và model giữ giá trị gợi ý.
+   - Câu 2: nhấn Enter. Tệp `secrets/google-credentials` đã đủ: tài khoản dịch vụ được dùng ngay.
    - Câu 3: dán từng link Drive, mỗi link một dòng, rồi nhấn Enter ở dòng trống để kết thúc.
 
-   Nếu chọn `2`, màn hình hiện một địa chỉ dài. Mở địa chỉ đó trên máy tính của bạn, đăng nhập và nhấn **Allow**. Trình duyệt sẽ báo không mở được trang `localhost`, đó là bình thường. Chép toàn bộ địa chỉ trên thanh trình duyệt và dán vào VPS.
+   Nếu tệp `google-credentials` là tệp đăng nhập Gmail (OAuth "Desktop app"), đăng nhập một lần:
+
+   ```bash
+   sudo docker compose exec gdrive-rag gdrive-rag auth google
+   ```
+
+   Màn hình hiện một địa chỉ dài. Mở địa chỉ đó trên máy tính của bạn, đăng nhập và nhấn **Allow**. Trình duyệt sẽ báo không mở được trang `localhost`, đó là bình thường. Chép toàn bộ địa chỉ trên thanh trình duyệt và dán vào VPS.
 
    Kết quả: màn hình liệt kê các nguồn đã thêm với tên thư mục Drive.
 
@@ -140,7 +150,19 @@ Các lệnh chạy trên VPS dùng thư mục `~/mcp-gdrive-rag`. Nếu thư m�
 
 8. Tạo khóa truy cập cho agent và kết nối agent theo [Kết nối với agent](#kết-nối-với-agent).
 
-Không muốn trả lời câu hỏi ở bước 6? Với tài khoản dịch vụ, chép `.env.example` thành `.env`, điền `GDRAG_EMBEDDING_API_KEY`, `GDRAG_GOOGLE_CREDENTIALS=/secrets/google.json` và `GDRAG_DRIVE_LINKS`, rồi chạy lại bước 5. Với đăng nhập Gmail, để trống `GDRAG_GOOGLE_CREDENTIALS` và làm bước 6: khi dòng này có giá trị, `setup` và `auth google` từ chối đổi quyền Google. Ý nghĩa từng dòng của `.env` nằm trong [docs/configuration.md](docs/configuration.md).
+Không muốn trả lời câu hỏi ở bước 6? Chép `.env.example` thành `.env`, điền `GDRAG_DRIVE_LINKS`, rồi chạy lại bước 5. `.env` chỉ giữ thiết lập, không bao giờ giữ khóa. Ý nghĩa từng dòng của `.env` nằm trong [docs/configuration.md](docs/configuration.md).
+
+Bản Docker để mỗi loại dữ liệu ở một chỗ:
+
+| Chỗ | Chứa gì | Có cần sao lưu |
+| --- | --- | --- |
+| `~/mcp-gdrive-rag` | Mã nguồn, `compose.yaml`, `.env` (chỉ thiết lập) | Giữ `.env` |
+| `~/mcp-gdrive-rag/secrets` | `embedding-api-key`, `google-credentials`; container đọc ở `/run/secrets` | Có, giữ kín |
+| Ổ Docker `mcp-gdrive-rag-data` (`/data`) | Chỉ mục, thiết lập do lệnh ghi, mã đăng nhập Gmail, khóa của agent (chỉ bản băm) | Có, đây là thứ chính cần sao lưu |
+| `/cache` trong container | Tệp tạm khi đọc tài liệu; mất khi dựng lại container, không sao | Không |
+| `~/mcp-gdrive-rag/local` (hoặc `GDRAG_LOCAL_HOST_DIR`) | Tài liệu của bạn cho nguồn `local:`, gắn chỉ đọc ở `/local` | Theo cách bạn vẫn sao lưu tài liệu |
+
+Nhật ký: `sudo docker compose logs gdrive-rag`. Docker giữ nó bằng trình ghi `local`, tự xoay vòng, tối đa 100 MB.
 
 ### Cách chạy thứ hai: chạy thẳng trên VPS, không dùng Docker
 
@@ -149,16 +171,19 @@ Cách chính vẫn là Docker. Cách này dành cho khi bạn không muốn ho�
 > [!WARNING]
 > Chỉ chạy một trong hai cách. Cả hai cùng dùng cổng `127.0.0.1:8765`, nên chạy cùng lúc thì cách bật sau báo lỗi cổng đã bị chiếm. Hai cách cũng không dùng chung chỉ mục và khóa: Docker giữ chỉ mục trong ổ Docker `mcp-gdrive-rag-data`, còn cách này giữ trong thư mục `~/.local/share/mcp-gdrive-rag`. Chuyển sang cách này nghĩa là dịch vụ đọc lại Drive từ đầu, và bạn phải tạo lại khóa cho agent. Trước khi chuyển, dừng Docker bằng `sudo docker compose down` (không thêm `-v`, để giữ chỉ mục cũ phòng khi quay lại), rồi cài cách này từ đầu. Chuyển ngược lại cũng làm như vậy. Nếu dùng nguồn là thư mục trên VPS, trỏ cách mới vào đúng thư mục đó: tài liệu giữ nguyên mã `local:...` như trước, nhưng chỉ mục không tự chuyển sang, nên lần đọc đầu vẫn đọc lại mọi tệp.
 
-Cách này dùng bốn thư mục, mỗi thư mục một việc:
+Cách này dùng các thư mục sau, mỗi thư mục một việc:
 
 | Thư mục | Chứa gì | Có cần sao lưu |
 | --- | --- | --- |
 | `~/mcp-gdrive-rag` | Mã nguồn, chỉ dùng để cài và cập nhật; dịch vụ không ghi gì vào đây | Không |
 | `~/.mcp-gdrive-rag` | Môi trường Python (`.venv`) và bản chép tệp dịch vụ systemd; dựng lại được bất cứ lúc nào | Không |
-| `~/.config/mcp-gdrive-rag` | Thiết lập bạn tự sửa (`service.env`) và thư mục `secrets` giữ tệp quyền Google, tệp khóa | Có, giữ kín |
-| `~/.local/share/mcp-gdrive-rag` | Chỉ mục, thiết lập do lệnh `setup` ghi, quyền đăng nhập Google, khóa của agent (chỉ bản băm) | Có, đây là thứ chính cần sao lưu |
+| `~/.config/mcp-gdrive-rag` | Thiết lập bạn tự sửa (`service.env`, không chứa khóa) | Có |
+| `~/.config/mcp-gdrive-rag/secrets` | `embedding-api-key` và `google-credentials`; systemd đưa chúng cho dịch vụ | Có, giữ kín |
+| `~/.local/share/mcp-gdrive-rag` | Chỉ mục, thiết lập do lệnh ghi, mã đăng nhập Gmail, khóa của agent (chỉ bản băm) | Có, đây là thứ chính cần sao lưu |
+| `~/.cache/mcp-gdrive-rag` | Tệp tạm khi đọc tài liệu; xóa lúc nào cũng được | Không |
+| `~/.local/state/mcp-gdrive-rag`, `~/.local/state/log/mcp-gdrive-rag` | systemd tạo sẵn; dịch vụ hiện để trống | Không |
 
-Nhật ký không nằm trong thư mục nào: systemd giữ nó và tự xóa bớt phần cũ, xem bằng `journalctl --user -u mcp-gdrive-rag`. Dịch vụ không ghi tệp nhật ký. Nếu bạn dùng nguồn là thư mục trên VPS, thư mục gốc đó không được là `/`, không được là chính thư mục nhà (`~`), không được chứa và không được nằm trong bốn thư mục trên; nếu vậy dịch vụ từ chối mọi nguồn `local:` và báo lỗi trong `sync_status`.
+Nhật ký không nằm trong thư mục nào: systemd giữ nó và tự xóa bớt phần cũ, xem bằng `journalctl --user -u mcp-gdrive-rag`. Dịch vụ không ghi tệp nhật ký. Nếu bạn dùng nguồn là thư mục trên VPS, thư mục gốc đó không được là `/`, không được là chính thư mục nhà (`~`), không được chứa và không được nằm trong các thư mục trên; nếu vậy dịch vụ từ chối mọi nguồn `local:` và báo lỗi trong `sync_status`.
 
 1. Chép thư mục mã nguồn lên VPS như bước 1 của [Cài bằng Docker](#cài-bằng-docker).
 2. Cài Python và các chương trình đọc tệp mà bản Docker vẫn cài sẵn. Trên Ubuntu 24.04:
@@ -197,25 +222,31 @@ Nhật ký không nằm trong thư mục nào: systemd giữ nó và tự xóa b
 
    Kết quả: màn hình in lại một dòng tiếng Việt có dấu đọc được từ ảnh thử. Nếu thấy `OCR self-test failed`, xem lại bước 2.
 
-6. Chép tệp JSON quyền Google vào thư mục khóa. Trên máy của bạn, chạy:
+6. Chép tệp JSON quyền Google vào thư mục khóa, với đúng tên `google-credentials`. Trên máy của bạn, chạy:
 
    ```bash
-   scp <tệp-đã-tải>.json <tài-khoản>@<địa-chỉ-vps>:~/.config/mcp-gdrive-rag/secrets/google.json
+   scp <tệp-đã-tải>.json <tài-khoản>@<địa-chỉ-vps>:~/.config/mcp-gdrive-rag/secrets/google-credentials
    ```
 
-   Rồi trên VPS, khóa tệp lại cho riêng tài khoản của bạn (không cần `chown 10001` như bản Docker):
+   Rồi trên VPS, ghi khóa OpenRouter vào tệp `embedding-api-key` (bỏ qua dòng `read` nếu chỉ cần tìm theo từ) và khóa hai tệp lại cho riêng tài khoản của bạn (không cần `chown 10001` như bản Docker):
 
    ```bash
-   chmod 600 ~/.config/mcp-gdrive-rag/secrets/google.json
+   cd ~/.config/mcp-gdrive-rag/secrets
+   touch embedding-api-key google-credentials
+   read -rs KEY && printf '%s\n' "$KEY" > embedding-api-key; unset KEY
+   chmod 600 embedding-api-key google-credentials
+   cd
    ```
 
-7. Trả lời ba câu hỏi cài đặt như bước 6 của cách Docker. Đường dẫn tệp Google lúc này là đường dẫn thật trên VPS, dạng `/home/<tài-khoản>/.config/mcp-gdrive-rag/secrets/google.json` (lệnh `echo ~/.config/mcp-gdrive-rag/secrets/google.json` in ra đúng đường dẫn đó):
+   Cả hai tệp phải có, kể cả khi trống: systemd đọc chúng lúc bật dịch vụ.
+
+7. Thêm link Drive bằng câu hỏi cài đặt như bước 6 của cách Docker (nhấn Enter ở câu 1 và câu 2):
 
    ```bash
    ~/.mcp-gdrive-rag/.venv/bin/gdrive-rag setup
    ```
 
-   Lệnh tự ghi thiết lập và chỉ mục vào `~/.local/share/mcp-gdrive-rag`.
+   Lệnh tự ghi thiết lập và chỉ mục vào `~/.local/share/mcp-gdrive-rag`. Nếu tệp `google-credentials` là tệp đăng nhập Gmail, đăng nhập một lần sau bước 10 bằng `gdrive-rag auth google`.
 
 8. Tạo tệp thiết lập `service.env`, dù để trống, và khóa nó lại:
 
@@ -224,13 +255,13 @@ Nhật ký không nằm trong thư mục nào: systemd giữ nó và tự xóa b
    chmod 600 ~/.config/mcp-gdrive-rag/service.env
    ```
 
-   Tùy chọn: ghi vào tệp này các thiết lập thêm (thư mục trên VPS dùng làm nguồn, công cụ quản trị, khóa tìm theo ý nghĩa ghi sẵn), mỗi dòng một giá trị, cùng tên biến như `.env.example`. Với cách này, thư mục cho nguồn `local:` phải ghi rõ đường dẫn thật trên VPS (bản Docker dùng `GDRAG_LOCAL_HOST_DIR` thay cho nó):
+   Tùy chọn: ghi vào tệp này các thiết lập thêm (thư mục trên VPS dùng làm nguồn, công cụ quản trị), mỗi dòng một giá trị, cùng tên biến như `.env.example`. Không ghi khóa vào đây: khóa nằm trong thư mục `secrets`. Với cách này, thư mục cho nguồn `local:` phải ghi rõ đường dẫn thật trên VPS (bản Docker dùng `GDRAG_LOCAL_HOST_DIR` thay cho nó):
 
    ```text
    GDRAG_LOCAL_ROOT=/home/<tài-khoản>/tai-lieu
    ```
 
-   Đường dẫn thư mục dữ liệu và thư mục khóa đã ghi sẵn trong tệp dịch vụ systemd, không cần đặt ở đây.
+   Đường dẫn thư mục dữ liệu, thư mục khóa và thư mục bộ nhớ đệm đã ghi sẵn trong tệp dịch vụ systemd, không cần đặt ở đây.
 
 9. Cài dịch vụ systemd cho tài khoản của bạn:
 
@@ -244,7 +275,9 @@ Nhật ký không nằm trong thư mục nào: systemd giữ nó và tự xóa b
 
    Lệnh cuối chỉ cần chạy một lần: nó cho dịch vụ tự bật khi VPS khởi động và vẫn chạy sau khi bạn thoát SSH.
 
-   Kết quả: `curl http://127.0.0.1:8765/healthz` in ra `{"ok":true}`.
+   Kết quả: `curl http://127.0.0.1:8765/healthz` in ra `{"ok":true}`, và `journalctl --user -u mcp-gdrive-rag -n 20` có dòng `secret files: embedding-api-key set, ...`.
+
+   Nếu dịch vụ không bật và `systemctl --user status mcp-gdrive-rag` báo lỗi `credentials`, systemd trên VPS không cho tệp dịch vụ của tài khoản thường dùng `LoadCredential=`. Xóa hai dòng `LoadCredential=` trong `~/.mcp-gdrive-rag/mcp-gdrive-rag.service`, chạy `systemctl --user daemon-reload` rồi `systemctl --user restart mcp-gdrive-rag`: dịch vụ đọc thẳng hai tệp trong thư mục `secrets`.
 
 10. Tạo lệnh tắt `gdrive-rag`, để lệnh gõ tay dùng cùng thiết lập với dịch vụ (đọc `service.env` và biết thư mục khóa). Thêm dòng sau vào cuối `~/.bashrc` (hoặc `~/.zshrc` nếu dùng zsh), rồi mở một cửa sổ dòng lệnh mới:
 
@@ -265,7 +298,7 @@ Với cách này, mọi lệnh `sudo docker compose exec gdrive-rag gdrive-rag` 
 | Khởi động lại (sau khi sửa `service.env`) | `systemctl --user restart mcp-gdrive-rag` |
 | Cập nhật mã mới | Chép mã mới vào `~/mcp-gdrive-rag`, chạy `~/.mcp-gdrive-rag/.venv/bin/pip install ~/mcp-gdrive-rag`, chép lại tệp dịch vụ như bước 9 (dòng `cp` rồi `systemctl --user daemon-reload`), rồi khởi động lại |
 | Dừng hẳn | `systemctl --user disable --now mcp-gdrive-rag` |
-| Sao lưu | Chép thư mục `~/.local/share/mcp-gdrive-rag` khi dịch vụ đã dừng; giữ thêm một bản `~/.config/mcp-gdrive-rag` ở nơi kín |
+| Sao lưu | Chép thư mục `~/.local/share/mcp-gdrive-rag` khi dịch vụ đã dừng; giữ thêm một bản `~/.config/mcp-gdrive-rag` (cả thư mục `secrets`) ở nơi kín. Không cần sao lưu `~/.cache/mcp-gdrive-rag` |
 
 ## Kết nối với agent
 
@@ -525,7 +558,7 @@ Những điều nên biết:
 
 - Tệp và thư mục có tên bắt đầu bằng dấu chấm (như `.git`) hoặc tệp khóa tạm của Word (`~$...`) bị bỏ qua.
 - Đường dẫn ngoài thư mục gốc bị từ chối, giống như không có.
-- Thư mục gốc không được là `/` hay chính thư mục nhà, và không được chứa hay nằm trong các thư mục riêng của dịch vụ (thư mục dữ liệu, thư mục `secrets`; với cách chạy thứ hai còn có `~/.mcp-gdrive-rag`, `~/.config/mcp-gdrive-rag` và `~/.local/state/mcp-gdrive-rag`). Nếu vi phạm, dịch vụ từ chối mọi nguồn `local:`, báo lỗi trong `sync_status` (mục `local_folder`) và không xóa gì khỏi chỉ mục; chọn một thư mục chỉ chứa tài liệu là xong. Với Docker, dịch vụ chỉ thấy `/local`, không thấy đường dẫn thật trên VPS, nên không tự kiểm tra được `GDRAG_LOCAL_HOST_DIR`: đừng đặt nó là `/`, thư mục nhà hay một thư mục chứa `~/mcp-gdrive-rag`.
+- Thư mục gốc không được là `/` hay chính thư mục nhà, và không được chứa hay nằm trong các thư mục riêng của dịch vụ (thư mục dữ liệu, thư mục `secrets`, thư mục bộ nhớ đệm; với cách chạy thứ hai còn có `~/.mcp-gdrive-rag`, `~/.config/mcp-gdrive-rag`, `~/.local/state/mcp-gdrive-rag`, `~/.local/state/log/mcp-gdrive-rag` và `~/.cache/mcp-gdrive-rag`). Nếu vi phạm, dịch vụ từ chối mọi nguồn `local:`, báo lỗi trong `sync_status` (mục `local_folder`) và không xóa gì khỏi chỉ mục; chọn một thư mục chỉ chứa tài liệu là xong. Với Docker, dịch vụ chỉ thấy `/local`, không thấy đường dẫn thật trên VPS, nên không tự kiểm tra được `GDRAG_LOCAL_HOST_DIR`: đừng đặt nó là `/`, thư mục nhà hay một thư mục chứa `~/mcp-gdrive-rag`.
 - Thư mục dữ liệu và thư mục `secrets` không bao giờ bị đọc, kể cả khi chúng được gắn thêm vào trong thư mục gốc dưới một tên khác. Tệp trông giống khóa bí mật (khóa riêng, tệp khóa Google, mã đăng nhập) cũng bị từ chối và hiện là tệp lỗi.
 - Tên tiếng Việt có dấu được nhận đúng, kể cả tên tệp chép từ máy Mac.
 - Thư mục gốc trống, chưa gắn (ví dụ ổ đĩa chưa cắm) hoặc không đọc được: dịch vụ báo lỗi trong `sync_status` (mục `local_folder`) và không xóa gì khỏi chỉ mục. Cắm lại ổ đĩa là xong. Điều này cũng đúng với một thư mục nguồn bên trong, ví dụ ổ USB: nếu nó bỗng trống trong khi đã có tài liệu, dịch vụ không xóa gì.
@@ -610,16 +643,16 @@ Chạy các lệnh sau trong `~/mcp-gdrive-rag`. Với cách chạy thứ hai, �
 | Xem vì sao một kết quả đứng đầu | Thêm `--explain` vào cuối lệnh tìm ở dòng trước |
 | Đọc một tài liệu | `sudo docker compose exec gdrive-rag gdrive-rag read <document_id hoặc link tệp>` |
 | Đăng nhập Gmail lại | `sudo docker compose exec gdrive-rag gdrive-rag auth google` |
-| Thêm hoặc đổi khóa OpenRouter | Ghi khóa vào tệp `secrets/openrouter.key` và giao tệp cho dịch vụ như bước 4 của [Cài bằng Docker](#cài-bằng-docker), rồi `sudo docker compose exec gdrive-rag gdrive-rag embedding set --api-key-file /secrets/openrouter.key` (xem trước), thêm `--yes` để làm. Với cách chạy thứ hai, tệp nằm ở `~/.config/mcp-gdrive-rag/secrets/openrouter.key` (quyền 600) |
+| Thêm hoặc đổi khóa OpenRouter | Ghi khóa mới vào tệp `secrets/embedding-api-key` như bước 4 của [Cài bằng Docker](#cài-bằng-docker), rồi `sudo docker compose restart gdrive-rag`. Với cách chạy thứ hai, tệp nằm ở `~/.config/mcp-gdrive-rag/secrets/embedding-api-key` (quyền 600), rồi `systemctl --user restart mcp-gdrive-rag` |
 | Tắt tìm theo ý nghĩa | `sudo docker compose exec gdrive-rag gdrive-rag embedding remove --yes` |
 | Xóa quyền Google đã lưu | `sudo docker compose exec gdrive-rag gdrive-rag auth remove --yes` |
 | Tạo khóa cho một agent | `sudo docker compose exec gdrive-rag gdrive-rag key create --name <tên agent>` (khóa chỉ hiện một lần) |
 | Xem các khóa | `sudo docker compose exec gdrive-rag gdrive-rag key list` |
 | Thu hồi một khóa | `sudo docker compose exec gdrive-rag gdrive-rag key revoke <tên hoặc mã gdr_xxxxxxxx>` |
-| Xem nhật ký | `sudo docker compose logs --tail 100 gdrive-rag` (Docker giữ tối đa 3 tệp 10 MB, phần cũ hơn tự bị xóa) |
+| Xem nhật ký | `sudo docker compose logs --tail 100 gdrive-rag` (trình ghi `local` của Docker giữ tối đa 100 MB, phần cũ hơn tự bị xóa) |
 | Cập nhật mã mới | Theo [Cập nhật lên bản mới](#cập-nhật-lên-bản-mới) |
 
-Dữ liệu chỉ mục, thiết lập và khóa của agent nằm trong ổ Docker tên `mcp-gdrive-rag-data`, nên vẫn còn khi bạn dựng lại container. Đây là thứ cần sao lưu (cùng tệp `.env` và thư mục `secrets`); với cách chạy thứ hai, sao lưu thư mục `~/.local/share/mcp-gdrive-rag`.
+Dữ liệu chỉ mục, thiết lập và khóa của agent nằm trong ổ Docker tên `mcp-gdrive-rag-data`, nên vẫn còn khi bạn dựng lại container. Đây là thứ cần sao lưu (cùng tệp `.env` và thư mục `secrets`); với cách chạy thứ hai, sao lưu thư mục `~/.local/share/mcp-gdrive-rag` và `~/.config/mcp-gdrive-rag`. Thư mục bộ nhớ đệm (`/cache` trong container, `~/.cache/mcp-gdrive-rag` với cách chạy thứ hai) không cần sao lưu.
 
 ### Đọc bản scan bằng ngôn ngữ khác
 
@@ -655,6 +688,15 @@ Kết quả: dòng cuối báo container `mcp-gdrive-rag-gdrive-rag-1` đã **St
 
 Với cách chạy thứ hai, xem dòng "Cập nhật mã mới" trong bảng của [Cách chạy thứ hai](#cách-chạy-thứ-hai-chạy-thẳng-trên-vps-không-dùng-docker).
 
+Từ bản 0.7.1 trở xuống lên 0.8.0: khóa bí mật chỉ còn đọc từ tệp. Trước khi chạy lệnh cập nhật:
+
+1. Nếu `.env` (hoặc `service.env`) có dòng `GDRAG_EMBEDDING_API_KEY`, ghi khóa đó vào tệp `secrets/embedding-api-key` rồi xóa dòng.
+2. Nếu `.env` có dòng `GDRAG_GOOGLE_CREDENTIALS`, đổi tên tệp nó trỏ tới thành `secrets/google-credentials` rồi xóa dòng. Với cách chạy thứ hai, thư mục là `~/.config/mcp-gdrive-rag/secrets`.
+3. Tạo tệp còn thiếu trong hai tệp (để trống cũng được) và giao chúng cho dịch vụ như bước 4 của [Cài bằng Docker](#cài-bằng-docker) (bước 6 với cách chạy thứ hai).
+4. Với cách chạy thứ hai, chép lại tệp dịch vụ systemd: `cp ~/mcp-gdrive-rag/deploy/mcp-gdrive-rag.service ~/.mcp-gdrive-rag/` rồi `systemctl --user daemon-reload`.
+
+Ổ dữ liệu `mcp-gdrive-rag-data` và thư mục `~/.local/share/mcp-gdrive-rag` giữ nguyên, nên chỉ mục, khóa của agent và đăng nhập Gmail vẫn còn. Nếu quên bước 1 hay 2, dịch vụ vẫn chạy nhưng nhật ký báo dòng đó không còn được đọc.
+
 ## Cấu hình
 
 Thiết lập lưu trong dịch vụ do lệnh `setup`, các lệnh quản trị và công cụ quản trị ghi. Giá trị ghi trong `.env` (hoặc `service.env` với cách chạy thứ hai) luôn thắng: nếu `.env` đã ghi một giá trị khác, lệnh và công cụ từ chối và nói tên dòng cần xóa. `sync_status` (và lệnh `status`, mục `settings_from`) cho biết mỗi mục lấy từ `.env` ("environment"), từ công cụ hoặc lệnh ("stored") hay mặc định ("default"). Sau khi sửa `.env`, chạy `sudo docker compose up -d`.
@@ -667,7 +709,7 @@ Các thiết lập hay đổi nhất:
 - `GDRAG_MEMORY_LIMIT`: trần bộ nhớ của container, mặc định `8g`.
 - `GDRAG_ALLOWED_HOSTS`: tên miền mà đường hầm hay proxy gửi tới, mặc định trống.
 
-Nếu `.env` đang ghi sẵn khóa, địa chỉ hay tệp Google, chạy một lần `sudo docker compose exec gdrive-rag gdrive-rag config import-env`. Lệnh này lưu các giá trị đó vào dịch vụ (không in khóa ra) và liệt kê những dòng trong `.env` có thể để trống. Để trống các dòng đó rồi chạy `sudo docker compose up -d`; từ đó bạn quản lý các mục này bằng lệnh hoặc bằng agent.
+Nếu `.env` đang ghi sẵn địa chỉ hay model tìm theo ý nghĩa, chạy một lần `sudo docker compose exec gdrive-rag gdrive-rag config import-env`. Lệnh này lưu các giá trị đó vào dịch vụ (không in khóa ra) và liệt kê những dòng trong `.env` có thể để trống. Để trống các dòng đó rồi chạy `sudo docker compose up -d`; từ đó bạn quản lý các mục này bằng lệnh hoặc bằng agent.
 
 Mọi biến `GDRAG_*`, giá trị mặc định và nơi dữ liệu được lưu nằm trong [docs/configuration.md](docs/configuration.md).
 
@@ -689,7 +731,7 @@ Thêm hoặc bớt nguồn và đặt quy tắc tệp thì agent làm được s
 
    Kết quả: agent thấy thêm 7 công cụ quản trị. Muốn tắt, xóa dòng đó rồi chạy lại lệnh này.
 
-Tệp khóa cho các công cụ này phải nằm trong thư mục `secrets`; agent chỉ cần tên tệp, ví dụ `openrouter.key`, nên khóa không phải dán vào cuộc trò chuyện. Việc có thể làm mất dữ liệu luôn chạy hai lần: lần đầu agent chỉ kể sẽ xảy ra gì, lần sau mới làm khi bạn đồng ý; hãy đọc kỹ câu agent hỏi lại trước khi đồng ý. Danh sách 7 công cụ và các quy tắc của chúng (địa chỉ tìm theo ý nghĩa, khóa gắn với địa chỉ, thu hồi quyền Google) nằm trong [docs/tools.md](docs/tools.md#công-cụ-quản-trị).
+Tệp khóa cho các công cụ này phải nằm trong thư mục khóa mà dịch vụ thấy (`/run/secrets` với Docker, chỉ có hai tệp `embedding-api-key` và `google-credentials`; `~/.config/mcp-gdrive-rag/secrets` với cách chạy thứ hai); agent chỉ cần tên tệp, nên khóa không phải dán vào cuộc trò chuyện. Khi tệp `embedding-api-key` có khóa, đổi khóa bằng cách sửa tệp đó rồi khởi động lại dịch vụ. Việc có thể làm mất dữ liệu luôn chạy hai lần: lần đầu agent chỉ kể sẽ xảy ra gì, lần sau mới làm khi bạn đồng ý; hãy đọc kỹ câu agent hỏi lại trước khi đồng ý. Danh sách 7 công cụ và các quy tắc của chúng (địa chỉ tìm theo ý nghĩa, khóa gắn với địa chỉ, thu hồi quyền Google) nằm trong [docs/tools.md](docs/tools.md#công-cụ-quản-trị).
 
 ## Bảo mật
 
@@ -698,7 +740,7 @@ Tệp khóa cho các công cụ này phải nằm trong thư mục `secrets`; ag
 - Ai có khóa `gdr_...` thì đọc được mọi tài liệu đã đọc vào chỉ mục, và thêm, bỏ nguồn hay đặt quy tắc. Cấp mỗi agent một khóa, và thu hồi khóa đã lộ bằng `key revoke`.
 - `GDRAG_ADMIN_TOOLS=1` cho mọi agent có khóa đổi quyền Google và địa chỉ tìm theo ý nghĩa; mặc định tắt.
 - Dịch vụ không cô lập gì. Với cách chạy thứ hai, nó chạy bằng tài khoản của bạn và đọc được mọi thứ tài khoản đó đọc được; việc kiểm tra thư mục gốc chỉ giới hạn những gì được đưa vào chỉ mục. Bản Docker chỉ thấy các thư mục được gắn vào container.
-- Tệp quyền Google, khóa OpenRouter và các khóa của agent nằm trên VPS, trong thư mục `secrets` và thư mục dữ liệu, mỗi tệp chỉ chủ của nó đọc được.
+- Tệp quyền Google và khóa OpenRouter nằm trong thư mục `secrets`, không bao giờ trong `.env` hay biến môi trường; dịch vụ đọc chúng tại chỗ, không chép vào thư mục dữ liệu. Các khóa của agent (chỉ bản băm) và mã đăng nhập Gmail nằm trong thư mục dữ liệu. Mỗi tệp chỉ chủ của nó đọc được.
 
 Cách báo một vấn đề bảo mật và chi tiết từng điểm nằm trong [SECURITY.md](SECURITY.md).
 
@@ -706,7 +748,9 @@ Cách báo một vấn đề bảo mật và chi tiết từng điểm nằm tro
 
 - Nguồn báo `not found or not shared`: thư mục chưa chia sẻ cho email tài khoản dịch vụ, hoặc link sai. Chia sẻ thư mục với quyền Người xem, rồi chạy `sync`.
 - Báo `Google sign-in expired`: đăng nhập Gmail hết hạn sau 7 ngày (ứng dụng ở chế độ Testing). Chạy `auth google`, hoặc chuyển sang tài khoản dịch vụ.
-- `Permission denied` khi đọc `/secrets/google.json`: tệp chưa giao cho dịch vụ. Chạy lại bước 4 của [Cài bằng Docker](#cài-bằng-docker).
+- Nhật ký báo `the google-credentials secret file cannot be read by this user`: tệp chưa giao cho dịch vụ. Chạy lại bước 4 của [Cài bằng Docker](#cài-bằng-docker).
+- `docker compose up` báo `bind source path does not exist`: thiếu tệp `secrets/embedding-api-key` hoặc `secrets/google-credentials`. Tạo tệp (để trống cũng được) như bước 4.
+- Nhật ký báo `GDRAG_EMBEDDING_API_KEY is no longer read`: bản này không đọc khóa từ `.env` nữa. Chuyển khóa vào tệp `secrets/embedding-api-key`, xóa dòng đó khỏi `.env`, rồi khởi động lại.
 - Agent không thấy công cụ: dịch vụ chưa chạy, agent chưa đăng ký dịch vụ, hoặc agent chạy trên máy khác mà chưa mở đường hầm SSH. Chạy `sudo docker compose ps` và `curl http://127.0.0.1:8765/healthz` trên máy chạy agent, rồi làm lại [Kết nối với agent](#kết-nối-với-agent).
 - Agent báo lỗi `401`: thiếu khóa, khóa sai hoặc đã thu hồi. Chạy `key list`, tạo khóa mới nếu cần và làm lại bước 2 của [Kết nối với agent](#kết-nối-với-agent).
 

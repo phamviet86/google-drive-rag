@@ -6,8 +6,8 @@ mcp-gdrive-rag đọc tài liệu trong Google Drive và trên VPS của bạn, 
 
 | Phiên bản | Được sửa lỗi bảo mật |
 | --- | --- |
-| 0.7.x (mới nhất) | Có |
-| 0.6.x trở về trước | Không; hãy cập nhật theo [README.md](README.md#cập-nhật-lên-bản-mới) |
+| 0.8.x (mới nhất) | Có |
+| 0.7.x trở về trước | Không; hãy cập nhật theo [README.md](README.md#cập-nhật-lên-bản-mới) |
 
 Bản sửa lỗi vào nhánh `main` và có trong phiên bản kế tiếp ([CHANGELOG.md](CHANGELOG.md)).
 
@@ -48,16 +48,16 @@ Kho này không nhận đóng góp từ bên ngoài, nhưng chủ dự án vẫn
 
 | Bí mật | Nơi giữ |
 | --- | --- |
-| Tệp quyền Google bạn chép lên | Docker: `./secrets` cạnh `compose.yaml` (trong container: `/secrets`, chỉ đọc), thuộc người dùng 10001, quyền 600. Cách chạy thứ hai: `~/.config/mcp-gdrive-rag/secrets` (quyền 0700, mỗi tệp 0600) |
-| Quyền Google đã nhập và mã đăng nhập Gmail | `<thư mục dữ liệu>/google/`, quyền 0600 |
-| Khóa tìm theo ý nghĩa | `<thư mục dữ liệu>/config.json` (quyền 0600), hoặc `GDRAG_EMBEDDING_API_KEY` trong `.env` (cách chạy thứ hai: `service.env`) |
+| Tệp quyền Google và khóa tìm theo ý nghĩa (`google-credentials`, `embedding-api-key`) | Docker: `./secrets` cạnh `compose.yaml`, thuộc người dùng 10001, quyền 600; Compose secrets gắn từng tệp ở `/run/secrets/<tên>`. Cách chạy thứ hai: `~/.config/mcp-gdrive-rag/secrets` (quyền 0700, mỗi tệp 0600), systemd đưa vào dịch vụ qua `LoadCredential=`. Dịch vụ đọc tại chỗ, không chép vào thư mục dữ liệu |
+| Mã đăng nhập Gmail và quyền Google nhập bằng lệnh | `<thư mục dữ liệu>/google/`, quyền 0600 |
+| Khóa tìm theo ý nghĩa đặt bằng lệnh hay công cụ | `<thư mục dữ liệu>/config.json` (quyền 0600). Khóa không bao giờ nằm trong `.env`, `service.env` hay biến môi trường |
 | Bản băm khóa của agent | `<thư mục dữ liệu>/api_keys.json`, quyền 0600 |
 
 - Thư mục dữ liệu là ổ Docker `mcp-gdrive-rag-data` với bản Docker, `~/.local/share/mcp-gdrive-rag` với cách chạy thứ hai. Đó là thứ chính cần sao lưu; giữ bản sao lưu kín như chính thư mục này.
 - Khóa của agent nằm ở phía agent (ví dụ `~/.claude.json`, `~/.codex/mcp-gdrive-rag.env`), không bao giờ trong thư mục thiết lập của dịch vụ.
 - Thư mục `secrets` chỉ nên chứa những tệp dịch vụ này cần (tệp quyền Google, tệp khóa tìm theo ý nghĩa). Đừng để ở đó khóa hay mật khẩu của việc khác.
 - Khóa và mã đăng nhập không bao giờ hiện trong câu trả lời của công cụ, trong `status` hay trong nhật ký. Ngoại lệ duy nhất: `key create` in khóa mới một lần.
-- Nguồn `local:` không bao giờ đọc thư mục dữ liệu và thư mục `secrets`, và từ chối tệp trông giống khóa bí mật. Thư mục gốc `GDRAG_LOCAL_ROOT` bị từ chối khi nó là `/`, thư mục nhà, hoặc chứa hay nằm trong các thư mục riêng của dịch vụ (chương trình, thiết lập, dữ liệu, `state`, `secrets`); chi tiết trong [docs/configuration.md](docs/configuration.md#thư-mục-và-công-cụ-quản-trị).
-- Dịch vụ không hứa cô lập. Cách chạy thứ hai chạy bằng tài khoản của bạn, nên đọc được mọi thứ tài khoản đó đọc được; việc kiểm tra thư mục gốc chỉ giới hạn những gì vào chỉ mục, không phải một hàng rào. Bản Docker chạy bằng người dùng số 10001 và chỉ thấy `/data`, `/secrets` và `/local`.
+- Nguồn `local:` không bao giờ đọc thư mục dữ liệu, thư mục `secrets` và `$CREDENTIALS_DIRECTORY`, và từ chối tệp trông giống khóa bí mật. Thư mục gốc `GDRAG_LOCAL_ROOT` bị từ chối khi nó là `/`, thư mục nhà, hoặc chứa hay nằm trong các thư mục riêng của dịch vụ (chương trình, thiết lập, dữ liệu, `state`, nhật ký, bộ nhớ đệm, tệp lúc chạy, `secrets`); chi tiết trong [docs/configuration.md](docs/configuration.md#thư-mục-và-công-cụ-quản-trị).
+- Dịch vụ không hứa cô lập. Cách chạy thứ hai chạy bằng tài khoản của bạn, nên đọc được mọi thứ tài khoản đó đọc được; việc kiểm tra thư mục gốc chỉ giới hạn những gì vào chỉ mục, không phải một hàng rào. Bản Docker chạy bằng người dùng số 10001 và chỉ thấy `/data`, `/cache`, `/run/secrets` và `/local`.
 - Đừng đưa `.env` lên GitHub.
 - Xóa quyền Google trong dịch vụ không thu hồi quyền ở phía Google. Muốn thu hồi hẳn: gỡ ứng dụng tại <https://myaccount.google.com/permissions> (đăng nhập Gmail), hoặc xóa khóa của tài khoản dịch vụ trong Google Cloud.

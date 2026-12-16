@@ -2,8 +2,9 @@
 
 The OAuth flow is headless-friendly: it prints the consent URL, the owner opens it on their own
 computer, and pastes back the address the browser was sent to (the page itself will fail to load,
-which is expected). Files are stored with mode 0600 under ``<data_dir>/google``. Nothing here
-prints key material or tokens.
+which is expected). The token the sign-in obtains, and a key or client an admin tool imports, are
+stored with mode 0600 under ``<data_dir>/google``; the owner's ``google-credentials`` secret file is
+read in place and never copied. Nothing here prints key material or tokens.
 """
 
 from __future__ import annotations
@@ -51,8 +52,11 @@ def import_client_secret(settings: Settings, payload: str) -> None:
 
 
 def store_oauth_token(settings: Settings, client: dict[str, Any], token_json: str) -> None:
-    """Save the client config and the signed-in token (both 0600) and switch to OAuth."""
-    write_private(settings.client_secret_file, json.dumps(client))
+    """Save the signed-in token (0600) and switch to OAuth. The client config is saved beside it
+    only when it came from a file argument: the ``google-credentials`` secret file is read in
+    place and never copied into the data folder (the token itself holds what a refresh needs)."""
+    if settings.google_secret_file is None:
+        write_private(settings.client_secret_file, json.dumps(client))
     write_private(settings.token_file, token_json)
     save_config(settings.data_dir, {"google_auth": "oauth"})
 
@@ -137,9 +141,10 @@ def oauth_sign_in(
     flow_factory: Callable[[dict[str, Any]], OAuthFlow] = GoogleOAuthFlow,
 ) -> dict[str, Any]:
     """CLI sign-in: the same flow as the admin tools, with the paste read from ``ask``."""
-    if not settings.client_secret_file.is_file():
+    source = settings.client_secret_source  # the google-credentials secret file, if set
+    if not source.is_file():
         raise ValueError("OAuth client file is missing; import it first")
-    client = parse_client_secret(settings.client_secret_file.read_text(encoding="utf-8"))
+    client = parse_client_secret(source.read_text(encoding="utf-8"))
     flow = flow_factory(client)
     url, state = flow.authorization_url()
     say("1. Mở địa chỉ sau trên máy tính của bạn và đăng nhập Google:")

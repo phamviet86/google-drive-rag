@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import stat
 import threading
 import time
@@ -16,7 +15,7 @@ from typing import Any
 
 import pytest
 import uvicorn
-from helpers import FakeDrive, FakeEmbeddings
+from helpers import FakeDrive, FakeEmbeddings, owner_secret
 from test_mcp_http import add_key, call, free_port
 
 from gdrive_rag.admin import ADMIN_ENV, Admin, admin_tools_enabled
@@ -291,10 +290,14 @@ def test_service_account_confirm_and_restart(env: Env, monkeypatch: pytest.Monke
     apply_environment(restarted)
     assert restarted.settings.google_auth == "service_account"
 
-    monkeypatch.setenv("GDRAG_GOOGLE_CREDENTIALS", "/secrets/other.json")
+    owner_secret(
+        monkeypatch, env.data.parent / "owner", "google-credentials", json.dumps(service_account())
+    )
     locked = env.tool("remove_google_auth", confirm=True)
-    assert "GDRAG_GOOGLE_CREDENTIALS" in locked and stored.exists()
-    assert env.tool("google_auth_status")["locked_by_environment"] == ["GDRAG_GOOGLE_CREDENTIALS"]
+    assert "google-credentials secret file" in locked and stored.exists()
+    status = env.tool("google_auth_status")
+    assert status["locked_by_environment"] == ["google-credentials secret file"]
+    assert status["credentials_secret_file"] is True
 
 
 def test_oauth_start_and_finish(env: Env) -> None:
@@ -464,8 +467,11 @@ def test_environment_wins_and_tools_refuse(env: Env, monkeypatch: pytest.MonkeyP
     assert status["embedding_model"] == "environment (GDRAG_EMBEDDING_MODEL)"
     assert status["embedding_api_key"] == "stored"
 
-    monkeypatch.setenv("GDRAG_EMBEDDING_API_KEY", "env-key-" + API_KEY)
-    assert "GDRAG_EMBEDDING_API_KEY" in env.tool("remove_embedding", confirm=True)
+    owner_secret(monkeypatch, env.data.parent / "owner", "embedding-api-key", "file-" + API_KEY)
+    assert "embedding-api-key secret file" in env.tool("remove_embedding", confirm=True)
+    assert env.tool("sync_status")["settings_from"]["embedding_api_key"] == (
+        "secret file (embedding-api-key)"
+    )
     monkeypatch.setenv("GDRAG_GOOGLE_AUTH", "oauth")
     write_secret(env, "client.json", oauth_client())
     assert "GDRAG_GOOGLE_AUTH" in env.tool("google_auth_start", oauth_client_file="client.json")
@@ -535,7 +541,7 @@ def test_cli_shares_the_admin_functions(
     assert load_settings(tmp_path / "d").embedding_api_key == API_KEY
     assert main([*base, "remove", "--yes"]) == 0
     assert load_settings(tmp_path / "d").embedding_api_key == ""
-    monkeypatch.setenv("GDRAG_EMBEDDING_API_KEY", "x")
+    held = owner_secret(monkeypatch, tmp_path / "owner", "embedding-api-key", "x" * 20)
     assert main([*base, "remove", "--yes"]) == 2
-    assert "GDRAG_EMBEDDING_API_KEY" in capsys.readouterr().out
-    assert os.environ["GDRAG_EMBEDDING_API_KEY"] == "x"
+    assert "embedding-api-key secret file" in capsys.readouterr().out
+    assert held.read_text() == "x" * 20  # the owner's file is never touched

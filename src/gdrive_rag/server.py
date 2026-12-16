@@ -32,7 +32,15 @@ from starlette.responses import JSONResponse, Response
 from . import __version__
 from .admin import Admin, admin_tools_enabled, secrets_dir_from_env
 from .api_keys import KeyStore, KeyVerifier, install_log_redaction, no_keys_hint
-from .config import load_settings
+from .config import (
+    GOOGLE_SECRET,
+    RETIRED_SECRET_ENV,
+    SECRET_FILE_ENV,
+    load_settings,
+    secret_kind,
+    secret_path,
+    secret_unreadable,
+)
 from .service import Service, SyncBusy
 
 log = logging.getLogger("gdrive_rag")
@@ -905,25 +913,35 @@ class SyncLoop:
 
 
 def apply_environment(service: Service) -> None:
-    """Idempotently import GDRAG_GOOGLE_CREDENTIALS and add GDRAG_DRIVE_LINKS at startup."""
-    from pathlib import Path
-
-    from .auth import import_client_secret, import_service_account
-
-    settings = service.settings
-    credentials = os.environ.get("GDRAG_GOOGLE_CREDENTIALS", "").strip()
-    if credentials:
-        try:
-            payload = Path(credentials).read_text(encoding="utf-8")
-            value = json.loads(payload)
-            kind = value.get("type") if isinstance(value, dict) else None
-            if kind == "service_account":
-                import_service_account(settings, payload)
-            else:
-                import_client_secret(settings, payload)
-        except Exception as exc:
-            log.error("GDRAG_GOOGLE_CREDENTIALS could not be imported: %s", type(exc).__name__)
-        service.reload()
+    """Idempotently add GDRAG_DRIVE_LINKS at startup, and report the owner's secret files: which
+    are set (never a value or a path) and any that cannot be used. The ``google-credentials``
+    file is read in place by Drive access and sign-in; nothing is copied into the data folder."""
+    for name in RETIRED_SECRET_ENV:
+        if os.environ.get(name, "").strip():
+            log.warning(
+                "%s is no longer read: secrets are files (MCP service layout v3); put the value "
+                "in the secrets folder and remove the variable",
+                name,
+            )
+    for name, variable in SECRET_FILE_ENV.items():
+        if secret_unreadable(name):
+            log.error("the %s secret file cannot be read by this user; fix its owner or mode", name)
+        elif os.environ.get(variable, "").strip() and secret_path(name) is None:
+            log.error("%s names no readable, non-empty file; %s is not set", variable, name)
+    google = secret_path(GOOGLE_SECRET)
+    if google is not None and secret_kind(google) is None:
+        log.error(
+            "the %s secret file is neither a service-account key nor an OAuth Desktop client",
+            GOOGLE_SECRET,
+        )
+    log.info(
+        "secret files: %s",
+        ", ".join(
+            f"{name} {'set' if secret_path(name) is not None else 'not set'}"
+            for name in SECRET_FILE_ENV
+        ),
+    )
+    service.reload()
     links = [part for part in os.environ.get("GDRAG_DRIVE_LINKS", "").replace(",", " ").split()]
     if links:
         for result in service.add_sources(links):
@@ -937,7 +955,7 @@ def serve(data_dir: str | None, host: str, port: int) -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     install_log_redaction()
     service = Service(lambda: load_settings(data_dir))
-    loop = SyncLoop(service)  # applies GDRAG_GOOGLE_CREDENTIALS / GDRAG_DRIVE_LINKS first
+    loop = SyncLoop(service)  # checks the secret files and adds GDRAG_DRIVE_LINKS first
     loop.start()
     local = service.local_state()
     if local["configured"] and not local["ok"]:  # e.g. a refused (nested) root; no path shown

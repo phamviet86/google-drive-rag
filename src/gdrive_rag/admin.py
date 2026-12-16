@@ -7,11 +7,12 @@ Rules every operation follows:
 
 - The environment wins. A change to a field that a ``GDRAG_*`` variable sets to another value is
   refused with the variable's name (``config.environment_conflicts``), so nothing is stored that
-  the next restart would silently undo. ``GDRAG_GOOGLE_AUTH`` / ``GDRAG_GOOGLE_CREDENTIALS`` lock
-  Google access the same way, and a source listed in ``GDRAG_DRIVE_LINKS`` cannot be removed.
+  the next restart would silently undo. The owner's secret files win the same way: the
+  ``embedding-api-key`` file locks the key, and ``GDRAG_GOOGLE_AUTH`` or the ``google-credentials``
+  file lock Google access. A source listed in ``GDRAG_DRIVE_LINKS`` cannot be removed.
 - Destructive operations take ``confirm``; without it they change nothing and say what would
   happen.
-- File inputs are names inside the secrets folder (``GDRAG_SECRETS_DIR``, ``/secrets`` in
+- File inputs are names inside the secrets folder (``GDRAG_SECRETS_DIR``, ``/run/secrets`` in
   Docker), resolved with symlinks and refused outside it. Local sources are paths inside the
   local folder (``GDRAG_LOCAL_ROOT``, ``/local`` in Docker), confined the same way.
 - No result or error contains a key, token, client secret or file contents. The pasted OAuth
@@ -38,7 +39,6 @@ from . import netcheck
 from .auth import (
     GoogleOAuthFlow,
     OAuthFlow,
-    import_client_secret,
     import_service_account,
     parse_client_secret,
     parse_redirect,
@@ -47,9 +47,14 @@ from .auth import (
 )
 from .config import (
     DEFAULT_BASE_URL,
+    EMBEDDING_KEY_SECRET,
     ENV_FIELDS,
+    GOOGLE_SECRET,
     environment_conflicts,
+    read_secret,
     save_config,
+    secret_path,
+    set_from_outside,
     setting_origins,
 )
 from .drive import parse_drive_link
@@ -60,7 +65,6 @@ from .search import EMBEDDING_IDENTITY_KEY
 from .service import Service, SyncBusy
 
 ADMIN_ENV = "GDRAG_ADMIN_TOOLS"
-GOOGLE_ENV = ("GDRAG_GOOGLE_AUTH", "GDRAG_GOOGLE_CREDENTIALS")
 OAUTH_EXPIRY_SECONDS = 600
 MAX_SECRET_FILE_BYTES = 1_000_000
 MAX_API_KEY_CHARS = 4096
@@ -296,7 +300,7 @@ class Admin:
         settings = self.service.reload()
         email = None
         with contextlib.suppress(OSError, ValueError, AttributeError):
-            value = json.loads(settings.service_account_file.read_text(encoding="utf-8"))
+            value = json.loads(settings.service_account_source.read_text(encoding="utf-8"))
             email = str(value.get("client_email") or "") or None
         with self._lock:
             pending = self._pending
@@ -308,7 +312,8 @@ class Admin:
             "service_account_email": email,
             "oauth_client_stored": settings.client_secret_file.is_file(),
             "oauth_token_stored": settings.token_file.is_file(),
-            "locked_by_environment": [n for n in GOOGLE_ENV if os.environ.get(n, "").strip()],
+            "credentials_secret_file": settings.google_secret_file is not None,
+            "locked_by_environment": google_locks(),
             "sign_in_pending": bool(left),
             "sign_in_expires_in_seconds": left or None,
             "secrets_dir_configured": self.secrets_dir is not None,
@@ -451,10 +456,10 @@ class Admin:
                 f"{netcheck.origin(settings.embedding_base_url)}: pass api_key_file (or "
                 "api_key) for this address"
             )
-        if moves and os.environ.get("GDRAG_EMBEDDING_API_KEY", "").strip():
+        if moves and read_secret(EMBEDDING_KEY_SECRET):
             raise AdminRefused(
-                "the API key comes from GDRAG_EMBEDDING_API_KEY in the environment (.env); the "
-                "address cannot change while it does. Empty it and restart first"
+                f"the API key comes from the {EMBEDDING_KEY_SECRET} secret file; the address "
+                "cannot change while it does. Empty that file and restart first"
             )
         key = new_key or settings.embedding_api_key
         if not key:
@@ -469,7 +474,7 @@ class Admin:
             "embedding_dimensions": dims,
         }
         changes = _refuse_environment(changes)
-        if "embedding_api_key" in changes:  # a key from the environment is never stored
+        if "embedding_api_key" in changes:  # a key from the secret file is never stored
             changes["embedding_key_origin"] = netcheck.origin(base_url)
         identity = OpenAICompatibleEmbeddings(base_url, "", model, dims, "").identity
         stored = self.service.db.get_meta(EMBEDDING_IDENTITY_KEY)
@@ -536,9 +541,9 @@ class Admin:
 
 
 def import_environment(service: Service) -> dict[str, Any]:
-    """Copy the settings the environment provides into stored config (key 0600, credentials
-    under ``<data_dir>/google``, links as sources) and list the ``.env`` lines that may then be
-    emptied, so the CLI and the admin tools can manage those settings. Never returns a value."""
+    """Copy the settings the environment provides into stored config (links as sources) and list
+    the ``.env`` lines that may then be emptied, so the CLI and the admin tools can manage those
+    settings. Secret files are never imported: they stay files. Never returns a value."""
     settings = service.settings
     blank: list[str] = []
     problems: dict[str, str] = {}
@@ -548,24 +553,9 @@ def import_environment(service: Service) -> dict[str, Any]:
         if os.environ.get(name, "").strip()
     }
     if values:
-        if "embedding_api_key" in values:  # bind the imported key to the address it was used with
-            values["embedding_key_origin"] = netcheck.origin(settings.embedding_base_url)
         save_config(settings.data_dir, values)
         blank += [name for name, key in ENV_FIELDS.items() if key in values]
-    settings = service.reload()
-    credentials = os.environ.get("GDRAG_GOOGLE_CREDENTIALS", "").strip()
-    if credentials:
-        try:
-            payload = Path(credentials).read_text(encoding="utf-8")
-            kind = json.loads(payload).get("type")
-            if kind == "service_account":
-                import_service_account(settings, payload)
-            else:
-                import_client_secret(settings, payload)
-            blank.append("GDRAG_GOOGLE_CREDENTIALS")
-        except (OSError, ValueError, AttributeError):
-            problems["GDRAG_GOOGLE_CREDENTIALS"] = "the file could not be read or imported"
-    service.reload()  # sources below are resolved with the credentials just stored
+    service.reload()
     links = os.environ.get("GDRAG_DRIVE_LINKS", "").replace(",", " ").split()
     if links:
         results = service.add_sources(links)
@@ -586,13 +576,22 @@ def import_environment(service: Service) -> dict[str, Any]:
     }
 
 
+def google_locks() -> list[str]:
+    """What sets Google access from outside the app: ``GDRAG_GOOGLE_AUTH`` and the
+    ``google-credentials`` secret file."""
+    locks = ["GDRAG_GOOGLE_AUTH"] if os.environ.get("GDRAG_GOOGLE_AUTH", "").strip() else []
+    if secret_path(GOOGLE_SECRET) is not None:
+        locks.append(f"{GOOGLE_SECRET} secret file")
+    return locks
+
+
 def require_google_unlocked() -> None:
     """The one precedence rule for Google access, used by the admin tools and the CLI."""
-    locked = [n for n in GOOGLE_ENV if os.environ.get(n, "").strip()]
+    locked = google_locks()
     if locked:
         raise AdminRefused(
-            f"Google access is set by {', '.join(locked)} in the environment (.env), which "
-            "wins at every restart; change it there, or empty it and restart first"
+            f"Google access is set by {', '.join(locked)} outside the app (.env or the secrets "
+            "folder), which wins at every restart; change it there, or empty it and restart first"
         )
 
 
@@ -615,11 +614,11 @@ def _refuse_environment(changes: dict[str, Any]) -> dict[str, Any]:
     names = environment_conflicts(changes)
     if names:
         raise AdminRefused(
-            f"{', '.join(names)} is set in the environment (.env) and wins at every restart; "
-            "change it there, or empty it and restart first"
+            f"{', '.join(names)} is set outside the app (.env or the secrets folder) and wins at "
+            "every restart; change it there, or empty it and restart first"
         )
-    from_env = {key for name, key in ENV_FIELDS.items() if os.environ.get(name, "").strip()}
-    return {key: value for key, value in changes.items() if key not in from_env}
+    outside = set_from_outside()
+    return {key: value for key, value in changes.items() if key not in outside}
 
 
 def _endpoint(value: str) -> str:

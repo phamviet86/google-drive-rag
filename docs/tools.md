@@ -124,7 +124,7 @@ Danh sách bỏ trống (không truyền) thì giữ nguyên; danh sách rỗng 
 
 ## Công cụ quản trị
 
-Bảy công cụ này chỉ có khi `GDRAG_ADMIN_TOOLS` bật ([README.md](../README.md#quản-trị-từ-agent-tùy-chọn)). Biến này và `GDRAG_SECRETS_DIR` chỉ đọc từ môi trường, nên không công cụ nào bật được chúng hay mở rộng thư mục `secrets`.
+Bảy công cụ này chỉ có khi `GDRAG_ADMIN_TOOLS` bật ([README.md](../README.md#quản-trị-từ-agent-tùy-chọn)). Biến này và `GDRAG_SECRETS_DIR` chỉ đọc từ môi trường, nên không công cụ nào bật được chúng hay mở rộng thư mục `secrets`. Khi tệp `google-credentials` có nội dung, các công cụ đổi quyền Google từ chối; khi tệp `embedding-api-key` có khóa, `set_embedding` không đổi được sang địa chỉ khác ([configuration.md](configuration.md#tệp-khóa-bí-mật)).
 
 | Công cụ | Tham số | Việc làm |
 | --- | --- | --- |
@@ -142,10 +142,10 @@ Những điều nên biết:
 - Đổi sang địa chỉ khác thì phải đưa khóa mới của địa chỉ đó; khóa cũ không bao giờ được gửi sang máy khác. Địa chỉ phải bắt đầu bằng `https://`. Máy trong mạng nội bộ (ghi bằng số, ví dụ `http://192.168.1.5:8080/v1`) chỉ dùng được khi đã thêm dòng `GDRAG_ALLOW_LOCAL_EMBEDDINGS=1` vào `.env`.
 - Máy nối qua Tailscale (địa chỉ dạng `100.x.y.z`) hoặc mạng dùng chung kiểu CGNAT cũng được tính là mạng nội bộ, nên cũng cần dòng `GDRAG_ALLOW_LOCAL_EMBEDDINGS=1`.
 - Dịch vụ kiểm tra địa chỉ khi đặt và trước mỗi lần gửi, nối thẳng tới địa chỉ IP đã kiểm tra, và không đi theo chuyển hướng.
-- Khóa đã lưu gắn với địa chỉ nó được tạo cho. Nếu bạn xóa dòng `GDRAG_EMBEDDING_BASE_URL` khỏi `.env` hoặc đổi sang địa chỉ khác, khóa đã lưu không được dùng nữa: dịch vụ chỉ tìm theo chữ, và `sync_status` kèm cảnh báo. Hãy khôi phục dòng đó, hoặc nhờ agent đặt khóa mới bằng `set_embedding`. Khóa ghi trong `.env` (`GDRAG_EMBEDDING_API_KEY`) không bị ràng buộc như vậy. Khóa lưu từ bản cũ được gắn với địa chỉ đang dùng ở lần khởi động đầu tiên sau khi cập nhật.
+- Khóa đã lưu gắn với địa chỉ nó được tạo cho. Nếu bạn xóa dòng `GDRAG_EMBEDDING_BASE_URL` khỏi `.env` hoặc đổi sang địa chỉ khác, khóa đã lưu không được dùng nữa: dịch vụ chỉ tìm theo chữ, và `sync_status` kèm cảnh báo. Hãy khôi phục dòng đó, hoặc nhờ agent đặt khóa mới bằng `set_embedding`. Khóa trong tệp `embedding-api-key` không bị ràng buộc như vậy. Khóa lưu từ bản cũ được gắn với địa chỉ đang dùng ở lần khởi động đầu tiên sau khi cập nhật.
 - Tệp khóa phải là một chuỗi liền từ 16 đến 4096 ký tự, và không được trông giống khóa Google.
 - Xóa quyền Google chỉ xóa bản lưu trên VPS, không thu hồi quyền ở phía Google. Muốn thu hồi hẳn: với đăng nhập Gmail, gỡ ứng dụng tại <https://myaccount.google.com/permissions>; với tài khoản dịch vụ, xóa khóa của nó trong Google Cloud hoặc thôi chia sẻ thư mục.
-- Tệp khóa phải nằm trong thư mục `secrets`. Agent chỉ cần tên tệp, ví dụ `openrouter.key`, nên khóa không phải dán vào cuộc trò chuyện. Công cụ không đọc được tệp nằm ngoài thư mục này.
+- Tệp khóa phải nằm trong thư mục khóa mà dịch vụ thấy: `~/.config/mcp-gdrive-rag/secrets` với cách chạy thứ hai; với Docker là `/run/secrets`, nơi chỉ có các tệp khai báo trong khối `secrets` của `compose.yaml`. Agent chỉ cần tên tệp, ví dụ `openrouter.key`, nên khóa không phải dán vào cuộc trò chuyện. Công cụ không đọc được tệp nằm ngoài thư mục này.
 - Khóa và mã đăng nhập không bao giờ hiện trong câu trả lời, trong `sync_status` hay trong nhật ký. Lỗi không bao giờ nhắc lại giá trị bạn truyền vào.
 - Giá trị ghi trong `.env` luôn thắng. Nếu `.env` đã ghi một giá trị khác, công cụ từ chối và nói tên dòng cần xóa trong `.env`. Muốn quản lý một mục bằng agent, hãy để trống dòng đó trong `.env` rồi dựng lại dịch vụ ([configuration.md](configuration.md#thiết-lập-lấy-từ-đâu)).
 - Sau khi đổi quyền Google, Drive chưa được đọc lại ngay. Hãy chia sẻ các thư mục cho tài khoản mới trước, rồi nhờ agent gọi `sync_now`. Một thư mục mà tài khoản mới không mở được sẽ bị bỏ khỏi chỉ mục ở lần đọc kế tiếp.
