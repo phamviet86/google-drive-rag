@@ -707,13 +707,26 @@ INVALID_BODY = {
     "error": "invalid_token",
     "error_description": "the credentials are missing, invalid, or revoked",
 }
+# OAuth discovery and dynamic client registration. This server has no OAuth: a plain 404 tells
+# a client that tries it (Claude Code, MCP Inspector) so, and they show this body in their error
+# ("Dynamic Client Registration rejected (HTTP 404): ...") instead of a misleading 401.
+NO_OAUTH_PREFIX = "/.well-known/"
+NO_OAUTH_PATHS = frozenset({"/register"})
+NO_OAUTH_BODY = {
+    "error": "not_found",
+    "error_description": "this server has no OAuth: "
+    "send the header Authorization: Bearer <key> (gdrive-rag key create)",
+}
 
 
 class KeyGuard:
     """Pure ASGI middleware in front of the MCP app. In order: ``/healthz`` passes untouched; the
     Host and Origin checks (the SDK's own rules, 421 / 403); a key in the query string is 400;
-    then ``Authorization: Bearer <client key>`` (401 / 429, 503 when the key file cannot be read).
-    Lifespan events pass through, so the SDK session manager still starts."""
+    OAuth discovery and registration paths are 404; any method on ``/mcp`` but POST and DELETE is
+    405 with ``Allow: POST`` (the stateless server has no SSE stream for GET); then
+    ``Authorization: Bearer <client key>`` (401 / 429, 503 when the key file cannot be read).
+    The 404 and 405 need no key, carry no ``WWW-Authenticate`` and are not counted as failed
+    attempts. Lifespan events pass through, so the SDK session manager still starts."""
 
     def __init__(self, app: Any, verifier: KeyVerifier, security: TransportSecuritySettings):
         self.app = app
@@ -742,6 +755,19 @@ class KeyGuard:
                     "never in the URL",
                 },
                 status_code=400,
+            )
+        path = request.url.path
+        if path.startswith(NO_OAUTH_PREFIX) or path in NO_OAUTH_PATHS:
+            return JSONResponse(NO_OAUTH_BODY, status_code=404)
+        if path == "/mcp" and request.method not in ("POST", "DELETE"):
+            return JSONResponse(
+                {
+                    "jsonrpc": "2.0",
+                    "id": None,
+                    "error": {"code": -32000, "message": "Method Not Allowed: use POST"},
+                },
+                status_code=405,
+                headers={"Allow": "POST"},
             )
         try:
             result = await anyio.to_thread.run_sync(

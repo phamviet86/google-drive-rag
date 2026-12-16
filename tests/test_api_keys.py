@@ -283,6 +283,80 @@ def test_foreign_host_is_refused_before_the_key(service: Service) -> None:
         assert post(url, {"Origin": "https://evil.example.com", **bearer(key)})[0] == 403
 
 
+def send(
+    url: str, method: str, path: str, headers: dict[str, str] | None = None
+) -> tuple[int, Message, bytes]:
+    """One request with no body (``post`` sends an MCP ``initialize``)."""
+    request = urllib.request.Request(f"{url}{path}", headers=headers or {}, method=method)
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return response.status, response.headers, response.read()
+    except urllib.error.HTTPError as error:
+        return error.code, error.headers, error.read()
+
+
+NO_OAUTH = [
+    ("GET", "/.well-known/oauth-protected-resource"),
+    ("GET", "/.well-known/oauth-protected-resource/mcp"),
+    ("GET", "/.well-known/oauth-authorization-server"),
+    ("GET", "/.well-known/openid-configuration"),
+    ("POST", "/register"),
+    ("GET", "/register"),
+]
+
+
+def test_oauth_discovery_is_404_without_a_key_and_not_counted(service: Service) -> None:
+    """Clients that try OAuth first (Claude Code, MCP Inspector) learn there is none and show the
+    hint, instead of "Dynamic Client Registration rejected (HTTP 401)"."""
+    now = [1000.0]
+    store = KeyStore(service.settings.data_dir)
+    key = store.create("claude-code").full
+    verifier = KeyVerifier(store, FailedAttemptLimiter(clock=lambda: now[0]))
+    with running(service, verifier) as url:
+        for _ in range(8):  # more than both limits would allow if these were failures
+            for method, path in NO_OAUTH:
+                status, headers, body = send(url, method, path)
+                assert status == 404, path
+                assert "WWW-Authenticate" not in headers
+                assert "Authorization: Bearer" in json.loads(body)["error_description"]
+        assert send(url, "GET", NO_OAUTH[0][1], bearer(key))[0] == 404  # a key changes nothing
+        assert send(url, "GET", NO_OAUTH[0][1], {"Host": "evil.example.com"})[0] == 421
+        for path in ("/registerx", "/well-known/x", "/other"):  # other paths still need a key
+            assert send(url, "GET", path)[0] == 401, path
+        unknown = [post(url, bearer("garbage"))[0] for _ in range(31)]
+        assert unknown == [401] * 27 + [429] * 4  # only the 3 above counted, not the 404s
+        assert post(url, bearer(key))[0] == 200
+
+
+def test_get_on_mcp_is_405_and_post_is_unaffected(service: Service) -> None:
+    """The stateless server has no SSE stream for GET; before this GET hung open forever."""
+    now = [1000.0]
+    store = KeyStore(service.settings.data_dir)
+    key = store.create("claude-code").full
+    verifier = KeyVerifier(store, FailedAttemptLimiter(clock=lambda: now[0]))
+    stream = {"Accept": "text/event-stream"}
+    with running(service, verifier) as url:
+        for headers in ({}, bearer(key), bearer("garbage")):
+            for _ in range(12):
+                status, got, body = send(url, "GET", "/mcp", {**stream, **headers})
+                assert status == 405
+                assert got["Allow"] == "POST"
+                assert "WWW-Authenticate" not in got
+                assert json.loads(body)["error"]["message"].startswith("Method Not Allowed")
+        assert send(url, "GET", "/mcp", {**stream, "Host": "evil.example.com"})[0] == 421
+        assert send(url, "DELETE", "/mcp")[0] == 401  # DELETE still goes through the key check
+        status, got, body = send(url, "DELETE", "/mcp", bearer(key))
+        assert status == 405 and b"Session termination not supported" in body
+        status, _, body = post(url, bearer(key))
+        assert status == 200 and b"serverInfo" in body
+        assert post(url)[0] == 401
+        garbage = [post(url, bearer("garbage"))[0] for _ in range(30)]
+        assert garbage == [401] * 28 + [429] * 2  # the two 401s above counted, the 405s not
+        assert call(url, "search", {"query": "hóa đơn"}, key=key).structured_content["results"]
+        with urllib.request.urlopen(f"{url}/healthz") as response:
+            assert json.loads(response.read()) == {"ok": True}
+
+
 def test_port_less_proxy_host_and_https_origin(
     service: Service, monkeypatch: pytest.MonkeyPatch
 ) -> None:
