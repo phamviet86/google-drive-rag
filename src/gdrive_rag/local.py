@@ -9,7 +9,14 @@ The fingerprint is size + ``st_mtime_ns`` + MIME type. Hidden entries (names sta
 
 Symbolic links are followed only to files inside the root; links to folders, links leaving the
 root, broken links, links to hidden or protected places and links to a file the same source
-lists anyway are skipped with a reason. The data folder and the secrets folder
+lists anyway are skipped with a reason.
+
+No nesting (MCP service layout v2): the root is refused, as a ``DriveSourceError`` on every call
+(nothing is deleted, Google sources go on), when its real path is ``/``, the home folder, or
+equals, contains or lies inside one of the service's own folders: the runtime (``~/.mcp-gdrive-rag``
+and the running virtual environment), config (``$XDG_CONFIG_HOME/mcp-gdrive-rag``), data, state
+(``$XDG_STATE_HOME/mcp-gdrive-rag``) and secrets (``GDRAG_SECRETS_DIR``) folders. ``parse``
+refuses a source path the same way. Beyond that, the data folder and the secrets folder
 (``GDRAG_SECRETS_DIR``) are never listed, added or read, wherever they appear under the root
 (matched by real path and by device/inode, so a bind mount of the same folder is caught): a
 local root that is the owner's home folder must not make credentials searchable. Files that
@@ -37,6 +44,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+from .config import config_dir, runtime_dirs, state_dir
 from .drive import (
     MAX_DOWNLOAD_BYTES,
     MIME_SUFFIXES,
@@ -69,6 +77,15 @@ ROOT_EMPTY = (
 )
 SECRETS_ENV = "GDRAG_SECRETS_DIR"  # environment only, like admin.py reads it
 NOT_INSIDE = "no such file or folder inside the local folder"
+ROOT_NESTED = (
+    "the local folder (GDRAG_LOCAL_ROOT) is refused: it must not be / or the home folder, and "
+    "must not hold or lie inside this service's own folders (runtime, config, data, state, "
+    "secrets); point it at a folder of documents"
+)
+SOURCE_NESTED = (
+    "that folder is refused: it is / or the home folder, or it holds or lies inside this "
+    "service's own folders"
+)
 PROTECTED = "protected folder (the data or secrets folder of this service); never indexed"
 SAME_NAME = "another name here is the same after Unicode normalisation (NFC); rename one"
 CREDENTIAL_FILE = "looks like a credential file (private key or token); not indexed"
@@ -133,11 +150,14 @@ def parent_of(identifier: str) -> str:
 class LocalBackend:
     """``DriveBackend`` over the folder ``root`` (resolved on every call, so a mount that
     appears or disappears while the server runs is noticed). ``protected`` are folders (the data
-    and secrets folders) that are never listed, added or read."""
+    and secrets folders) that are never listed, added or read. No root or source may be ``/``,
+    the home folder, or equal, hold or lie inside a protected or ``reserved`` folder (the
+    runtime, config and state folders)."""
 
-    def __init__(self, root: Path, protected: Iterable[Path] = ()):
+    def __init__(self, root: Path, protected: Iterable[Path] = (), reserved: Iterable[Path] = ()):
         self.configured = root
         self.protected = tuple(protected)
+        self.reserved = tuple(reserved)
 
     # -- root and paths ----------------------------------------------------------------------
     def _base(self) -> Path:
@@ -147,7 +167,28 @@ class LocalBackend:
             raise DriveSourceError(ROOT_MISSING) from None
         if not base.is_dir():
             raise DriveSourceError(ROOT_MISSING)
+        if self.nested(base):
+            raise DriveSourceError(ROOT_NESTED)
         return base
+
+    def nested(self, real: Path) -> bool:
+        """Whether the resolved path ``real`` is ``/``, the home folder, or equals, holds or lies
+        inside a protected or reserved folder (each resolved now, existing or not)."""
+        if real == Path(real.anchor):
+            return True
+        try:
+            if real == Path.home().resolve():
+                return True
+        except (OSError, RuntimeError):  # no home folder known: nothing to compare with
+            pass
+        for folder in (*self.protected, *self.reserved):
+            try:
+                own = folder.expanduser().resolve()
+            except (OSError, RuntimeError):
+                continue
+            if real == own or real.is_relative_to(own) or own.is_relative_to(real):
+                return True
+        return False
 
     def check(self) -> None:
         """``DriveSourceError`` when the root is missing, unreadable or empty."""
@@ -260,6 +301,8 @@ class LocalBackend:
             raise ValueError(NOT_INSIDE)
         if self._is_protected(resolved, base):
             raise ValueError(NOT_INSIDE)
+        if self.nested(resolved):
+            raise ValueError(SOURCE_NESTED)
         found = list(resolved.relative_to(base).parts)
         if any(ignored(part) for part in found):
             raise ValueError("hidden files and folders (names starting with . or ~$) are ignored")
@@ -462,13 +505,15 @@ class LocalBackend:
 
 def default_local_backend(settings: Any) -> LocalBackend:
     """The backend for local sources, or ``DriveSourceError`` when ``GDRAG_LOCAL_ROOT`` is unset.
-    The data folder and the secrets folder are protected."""
+    The data folder and the secrets folder are protected; with the runtime, config and state
+    folders they are the service's own folders, which no root may hold or lie inside."""
     if settings.local_root is None:
         raise DriveSourceError(NOT_CONFIGURED)
     protected = [Path(settings.data_dir)]
     if secrets := os.environ.get(SECRETS_ENV, "").strip():
         protected.append(Path(secrets))
-    return LocalBackend(Path(settings.local_root), protected)
+    reserved = [*runtime_dirs(), config_dir(), state_dir()]
+    return LocalBackend(Path(settings.local_root), protected, reserved)
 
 
 def _skip(identifier: str, path: str, mime: str, reason: str, parent: str = "") -> SkippedFile:

@@ -147,7 +147,7 @@ Không muốn trả lời câu hỏi ở bước 6? Với tài khoản dịch v�
 Cách chính vẫn là Docker. Cách này dành cho khi bạn không muốn hoặc không dùng được Docker: dịch vụ chạy như một chương trình bình thường của tài khoản bạn (không phải `root`), do systemd tự bật khi VPS khởi động và tự chạy lại khi bị lỗi.
 
 > [!WARNING]
-> Chỉ chạy một trong hai cách. Cả hai cùng dùng cổng `127.0.0.1:8765`, nên chạy cùng lúc thì cách bật sau báo lỗi cổng đã bị chiếm. Hai cách cũng không dùng chung chỉ mục và khóa: Docker giữ chỉ mục trong ổ Docker `mcp-gdrive-rag-data`, còn cách này giữ trong thư mục `~/.local/share/mcp-gdrive-rag`. Chuyển sang cách này nghĩa là dịch vụ đọc lại Drive từ đầu, và bạn phải tạo lại khóa cho agent. Trước khi chuyển, dừng Docker bằng `sudo docker compose down` (không thêm `-v`, để giữ chỉ mục cũ phòng khi quay lại).
+> Chỉ chạy một trong hai cách. Cả hai cùng dùng cổng `127.0.0.1:8765`, nên chạy cùng lúc thì cách bật sau báo lỗi cổng đã bị chiếm. Hai cách cũng không dùng chung chỉ mục và khóa: Docker giữ chỉ mục trong ổ Docker `mcp-gdrive-rag-data`, còn cách này giữ trong thư mục `~/.local/share/mcp-gdrive-rag`. Chuyển sang cách này nghĩa là dịch vụ đọc lại Drive từ đầu, và bạn phải tạo lại khóa cho agent. Trước khi chuyển, dừng Docker bằng `sudo docker compose down` (không thêm `-v`, để giữ chỉ mục cũ phòng khi quay lại), rồi cài cách này từ đầu. Chuyển ngược lại cũng làm như vậy. Nếu dùng nguồn là thư mục trên VPS, trỏ cách mới vào đúng thư mục đó: tài liệu giữ nguyên mã `local:...` như trước, nhưng chỉ mục không tự chuyển sang, nên lần đọc đầu vẫn đọc lại mọi tệp.
 
 Cách này dùng bốn thư mục, mỗi thư mục một việc:
 
@@ -158,7 +158,7 @@ Cách này dùng bốn thư mục, mỗi thư mục một việc:
 | `~/.config/mcp-gdrive-rag` | Thiết lập bạn tự sửa (`service.env`) và thư mục `secrets` giữ tệp quyền Google, tệp khóa | Có, giữ kín |
 | `~/.local/share/mcp-gdrive-rag` | Chỉ mục, thiết lập do lệnh `setup` ghi, quyền đăng nhập Google, khóa của agent (chỉ bản băm) | Có, đây là thứ chính cần sao lưu |
 
-Nhật ký không nằm trong thư mục nào: systemd giữ nó, xem bằng `journalctl --user -u mcp-gdrive-rag`. Nếu bạn dùng nguồn là thư mục trên VPS, đừng đặt thư mục nguồn đó bao trùm bốn thư mục trên.
+Nhật ký không nằm trong thư mục nào: systemd giữ nó và tự xóa bớt phần cũ, xem bằng `journalctl --user -u mcp-gdrive-rag`. Dịch vụ không ghi tệp nhật ký. Nếu bạn dùng nguồn là thư mục trên VPS, thư mục gốc đó không được là `/`, không được là chính thư mục nhà (`~`), không được chứa và không được nằm trong bốn thư mục trên; nếu vậy dịch vụ từ chối mọi nguồn `local:` và báo lỗi trong `sync_status`.
 
 1. Chép thư mục mã nguồn lên VPS như bước 1 của [Cài bằng Docker](#cài-bằng-docker).
 2. Cài Python và các chương trình đọc tệp mà bản Docker vẫn cài sẵn. Trên Ubuntu 24.04:
@@ -405,7 +405,7 @@ Câu hỏi thử: "Dùng mcp-gdrive-rag tìm tài liệu về hợp đồng thu�
 
 Mọi agent hỗ trợ MCP kiểu Streamable HTTP đều dùng được: đưa cho nó địa chỉ `http://127.0.0.1:8765/mcp` và một header `Authorization` có giá trị `Bearer <khóa>`. Không bao giờ đặt khóa vào địa chỉ (ví dụ `...?key=...`): dịch vụ từ chối với lỗi `400`.
 
-Nếu agent chỉ hỗ trợ MCP chạy qua lệnh (stdio), có thể dùng chương trình trung gian `mcp-remote` mà nhiều agent khuyên dùng: khai báo lệnh `npx mcp-remote http://127.0.0.1:8765/mcp --header "Authorization: Bearer <khóa>"` (cần Node.js trên máy đó). Cách này chưa được thử với dịch vụ này.
+Nếu agent chỉ hỗ trợ MCP chạy qua lệnh (stdio), có thể dùng chương trình trung gian `mcp-remote` mà nhiều agent khuyên dùng: khai báo lệnh `npx mcp-remote http://127.0.0.1:8765/mcp --header "Authorization: Bearer <khóa>"` (cần Node.js trên máy đó). Cách này đã được thử với dịch vụ này: kết nối, xem danh sách công cụ và gọi công cụ đều chạy được.
 
 ### Khi agent không kết nối được
 
@@ -525,7 +525,8 @@ Những điều nên biết:
 
 - Tệp và thư mục có tên bắt đầu bằng dấu chấm (như `.git`) hoặc tệp khóa tạm của Word (`~$...`) bị bỏ qua.
 - Đường dẫn ngoài thư mục gốc bị từ chối, giống như không có.
-- Thư mục `secrets` và thư mục dữ liệu của dịch vụ không bao giờ bị đọc, kể cả khi chúng nằm trong thư mục gốc. Tệp trông giống khóa bí mật (khóa riêng, tệp khóa Google, mã đăng nhập) cũng bị từ chối và hiện là tệp lỗi.
+- Thư mục gốc không được là `/` hay chính thư mục nhà, và không được chứa hay nằm trong các thư mục riêng của dịch vụ (thư mục dữ liệu, thư mục `secrets`; với cách chạy thứ hai còn có `~/.mcp-gdrive-rag`, `~/.config/mcp-gdrive-rag` và `~/.local/state/mcp-gdrive-rag`). Nếu vi phạm, dịch vụ từ chối mọi nguồn `local:`, báo lỗi trong `sync_status` (mục `local_folder`) và không xóa gì khỏi chỉ mục; chọn một thư mục chỉ chứa tài liệu là xong. Với Docker, dịch vụ chỉ thấy `/local`, không thấy đường dẫn thật trên VPS, nên không tự kiểm tra được `GDRAG_LOCAL_HOST_DIR`: đừng đặt nó là `/`, thư mục nhà hay một thư mục chứa `~/mcp-gdrive-rag`.
+- Thư mục dữ liệu và thư mục `secrets` không bao giờ bị đọc, kể cả khi chúng được gắn thêm vào trong thư mục gốc dưới một tên khác. Tệp trông giống khóa bí mật (khóa riêng, tệp khóa Google, mã đăng nhập) cũng bị từ chối và hiện là tệp lỗi.
 - Tên tiếng Việt có dấu được nhận đúng, kể cả tên tệp chép từ máy Mac.
 - Thư mục gốc trống, chưa gắn (ví dụ ổ đĩa chưa cắm) hoặc không đọc được: dịch vụ báo lỗi trong `sync_status` (mục `local_folder`) và không xóa gì khỏi chỉ mục. Cắm lại ổ đĩa là xong. Điều này cũng đúng với một thư mục nguồn bên trong, ví dụ ổ USB: nếu nó bỗng trống trong khi đã có tài liệu, dịch vụ không xóa gì.
 - Nếu chính thư mục nguồn bị xóa trong khi thư mục gốc vẫn bình thường, nguồn đó được dọn khỏi chỉ mục.
@@ -615,7 +616,7 @@ Chạy các lệnh sau trong `~/mcp-gdrive-rag`. Với cách chạy thứ hai, �
 | Tạo khóa cho một agent | `sudo docker compose exec gdrive-rag gdrive-rag key create --name <tên agent>` (khóa chỉ hiện một lần) |
 | Xem các khóa | `sudo docker compose exec gdrive-rag gdrive-rag key list` |
 | Thu hồi một khóa | `sudo docker compose exec gdrive-rag gdrive-rag key revoke <tên hoặc mã gdr_xxxxxxxx>` |
-| Xem nhật ký | `sudo docker compose logs --tail 100 gdrive-rag` |
+| Xem nhật ký | `sudo docker compose logs --tail 100 gdrive-rag` (Docker giữ tối đa 3 tệp 10 MB, phần cũ hơn tự bị xóa) |
 | Cập nhật mã mới | Theo [Cập nhật lên bản mới](#cập-nhật-lên-bản-mới) |
 
 Dữ liệu chỉ mục, thiết lập và khóa của agent nằm trong ổ Docker tên `mcp-gdrive-rag-data`, nên vẫn còn khi bạn dựng lại container. Đây là thứ cần sao lưu (cùng tệp `.env` và thư mục `secrets`); với cách chạy thứ hai, sao lưu thư mục `~/.local/share/mcp-gdrive-rag`.
@@ -696,6 +697,7 @@ Tệp khóa cho các công cụ này phải nằm trong thư mục `secrets`; ag
 - Docker cũ hơn bản 28.0 có thể để máy khác cùng mạng nội bộ vào cổng `127.0.0.1`; hãy dùng Docker 28.0 trở lên.
 - Ai có khóa `gdr_...` thì đọc được mọi tài liệu đã đọc vào chỉ mục, và thêm, bỏ nguồn hay đặt quy tắc. Cấp mỗi agent một khóa, và thu hồi khóa đã lộ bằng `key revoke`.
 - `GDRAG_ADMIN_TOOLS=1` cho mọi agent có khóa đổi quyền Google và địa chỉ tìm theo ý nghĩa; mặc định tắt.
+- Dịch vụ không cô lập gì. Với cách chạy thứ hai, nó chạy bằng tài khoản của bạn và đọc được mọi thứ tài khoản đó đọc được; việc kiểm tra thư mục gốc chỉ giới hạn những gì được đưa vào chỉ mục. Bản Docker chỉ thấy các thư mục được gắn vào container.
 - Tệp quyền Google, khóa OpenRouter và các khóa của agent nằm trên VPS, trong thư mục `secrets` và thư mục dữ liệu, mỗi tệp chỉ chủ của nó đọc được.
 
 Cách báo một vấn đề bảo mật và chi tiết từng điểm nằm trong [SECURITY.md](SECURITY.md).

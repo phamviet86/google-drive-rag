@@ -1,4 +1,4 @@
-# MCP service layout v1: one name (mcp-gdrive-rag) for the project, image and data volume, so
+# MCP service layout v2: one name (mcp-gdrive-rag) for the project, image and data volume, so
 # nothing depends on the folder name. Needs Docker Engine 28+ (Compose v2).
 name: mcp-gdrive-rag
 
@@ -12,6 +12,13 @@ services:
     # host. Change it with GDRAG_MEMORY_LIMIT in .env (for example 4g).
     mem_limit: ${GDRAG_MEMORY_LIMIT:-8g}
     memswap_limit: ${GDRAG_MEMORY_LIMIT:-8g}
+    # Logs go to stdout/stderr (read them with: sudo docker compose logs). Docker's default keeps
+    # them forever; this keeps at most 3 files of 10 MB.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     env_file:
       - path: .env
         required: false

@@ -1378,7 +1378,7 @@ class Service:
                 "warning": settings.embedding_warning,
             },
             "google_auth": settings.google_auth,
-            "local_folder": self._local_state(),
+            "local_folder": self.local_state(),
             "settings_from": setting_origins(settings.data_dir),
             "sync": {
                 "running": running,
@@ -1392,7 +1392,7 @@ class Service:
             },
         }
 
-    def _local_state(self) -> dict[str, Any]:
+    def local_state(self) -> dict[str, Any]:
         """Whether local sources can be read: GDRAG_LOCAL_ROOT set, mounted and not empty."""
         try:
             backend = self.local_factory(self.settings)

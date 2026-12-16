@@ -6,8 +6,8 @@ mcp-gdrive-rag đọc tài liệu trong Google Drive và trên VPS của bạn, 
 
 | Phiên bản | Được sửa lỗi bảo mật |
 | --- | --- |
-| 0.6.x (mới nhất) | Có |
-| 0.5.x trở về trước | Không; hãy cập nhật theo [README.md](README.md#cập-nhật-lên-bản-mới) |
+| 0.7.x (mới nhất) | Có |
+| 0.6.x trở về trước | Không; hãy cập nhật theo [README.md](README.md#cập-nhật-lên-bản-mới) |
 
 Bản sửa lỗi vào nhánh `main` và có trong phiên bản kế tiếp ([CHANGELOG.md](CHANGELOG.md)).
 
@@ -57,6 +57,7 @@ Kho này không nhận đóng góp từ bên ngoài, nhưng chủ dự án vẫn
 - Khóa của agent nằm ở phía agent (ví dụ `~/.claude.json`, `~/.codex/mcp-gdrive-rag.env`), không bao giờ trong thư mục thiết lập của dịch vụ.
 - Thư mục `secrets` chỉ nên chứa những tệp dịch vụ này cần (tệp quyền Google, tệp khóa tìm theo ý nghĩa). Đừng để ở đó khóa hay mật khẩu của việc khác.
 - Khóa và mã đăng nhập không bao giờ hiện trong câu trả lời của công cụ, trong `status` hay trong nhật ký. Ngoại lệ duy nhất: `key create` in khóa mới một lần.
-- Nguồn `local:` không bao giờ đọc thư mục dữ liệu và thư mục `secrets`, và từ chối tệp trông giống khóa bí mật.
+- Nguồn `local:` không bao giờ đọc thư mục dữ liệu và thư mục `secrets`, và từ chối tệp trông giống khóa bí mật. Thư mục gốc `GDRAG_LOCAL_ROOT` bị từ chối khi nó là `/`, thư mục nhà, hoặc chứa hay nằm trong các thư mục riêng của dịch vụ (chương trình, thiết lập, dữ liệu, `state`, `secrets`); chi tiết trong [docs/configuration.md](docs/configuration.md#thư-mục-và-công-cụ-quản-trị).
+- Dịch vụ không hứa cô lập. Cách chạy thứ hai chạy bằng tài khoản của bạn, nên đọc được mọi thứ tài khoản đó đọc được; việc kiểm tra thư mục gốc chỉ giới hạn những gì vào chỉ mục, không phải một hàng rào. Bản Docker chạy bằng người dùng số 10001 và chỉ thấy `/data`, `/secrets` và `/local`.
 - Đừng đưa `.env` lên GitHub.
 - Xóa quyền Google trong dịch vụ không thu hồi quyền ở phía Google. Muốn thu hồi hẳn: gỡ ứng dụng tại <https://myaccount.google.com/permissions> (đăng nhập Gmail), hoặc xóa khóa của tài khoản dịch vụ trong Google Cloud.

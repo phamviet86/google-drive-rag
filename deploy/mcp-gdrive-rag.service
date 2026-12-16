@@ -1,5 +1,5 @@
 # systemd user unit for running mcp-gdrive-rag directly on the host (no Docker), laid out per
-# MCP service layout v1. README "Cách chạy thứ hai" has the steps. Folders (%h = home):
+# MCP service layout v2. README "Cách chạy thứ hai" has the steps. Folders (%h = home):
 #   ~/mcp-gdrive-rag                     source clone, install/update only (never written by the app)
 #   ~/.mcp-gdrive-rag                    runtime: .venv and this unit's copy; disposable
 #   ~/.config/mcp-gdrive-rag             (0700) service.env (0600) and secrets/ (0700)

@@ -67,7 +67,7 @@ Ba biến dưới đây chỉ đọc từ môi trường, không bao giờ từ 
 | --- | --- | --- |
 | `GDRAG_DATA_DIR` | `$XDG_DATA_HOME/mcp-gdrive-rag`, tức `~/.local/share/mcp-gdrive-rag` khi `XDG_DATA_HOME` không đặt; `/data` trong Docker | Thư mục dữ liệu. Tham số `--data-dir` của lệnh thắng biến này |
 | `GDRAG_SECRETS_DIR` | không có; `/secrets` trong Docker; `~/.config/mcp-gdrive-rag/secrets` trong tệp dịch vụ systemd | Thư mục chứa tệp khóa cho công cụ quản trị. Công cụ chỉ nhận tên tệp nằm trong đó. Nguồn `local:` không bao giờ đọc thư mục này |
-| `GDRAG_LOCAL_ROOT` | không có; `/local` trong Docker | Thư mục gốc cho nguồn `local:`. Không đặt thì không có nguồn `local:`. Với Docker, đừng đặt biến này trong `.env`; dùng `GDRAG_LOCAL_HOST_DIR` |
+| `GDRAG_LOCAL_ROOT` | không có; `/local` trong Docker | Thư mục gốc cho nguồn `local:`. Không đặt thì không có nguồn `local:`. Bị từ chối (không nguồn `local:` nào chạy, không xóa gì) khi đường dẫn thật của nó, sau khi đi theo liên kết, là `/`, thư mục nhà, hoặc trùng, chứa hay nằm trong thư mục dữ liệu, `GDRAG_SECRETS_DIR`, `~/.mcp-gdrive-rag` (hay môi trường Python đang chạy), `$XDG_CONFIG_HOME/mcp-gdrive-rag` hoặc `$XDG_STATE_HOME/mcp-gdrive-rag`. Với Docker, đừng đặt biến này trong `.env`; dùng `GDRAG_LOCAL_HOST_DIR` |
 | `GDRAG_ADMIN_TOOLS` | tắt | `1`, `true`, `yes` hoặc `on` bật 7 công cụ quản trị ([tools.md](tools.md#công-cụ-quản-trị)). Không công cụ nào bật được biến này |
 
 ## Chỉ dùng trong compose.yaml
@@ -76,7 +76,7 @@ Hai biến này do Docker Compose đọc từ `.env`; dịch vụ không thấy 
 
 | Biến | Mặc định | Ý nghĩa |
 | --- | --- | --- |
-| `GDRAG_LOCAL_HOST_DIR` | `./local` | Thư mục trên VPS được gắn chỉ đọc vào `/local` trong container. Tệp cần quyền 644 và thư mục 755 để người dùng số 10001 đọc được |
+| `GDRAG_LOCAL_HOST_DIR` | `./local` | Thư mục trên VPS được gắn chỉ đọc vào `/local` trong container. Tệp cần quyền 644 và thư mục 755 để người dùng số 10001 đọc được. Dịch vụ không thấy đường dẫn này nên không tự kiểm tra được: đừng đặt nó là `/`, thư mục nhà hay một thư mục chứa `~/mcp-gdrive-rag` |
 | `GDRAG_MEMORY_LIMIT` | `8g` | Trần bộ nhớ của container (ví dụ `4g`); một tệp quá lớn chỉ làm dịch vụ khởi động lại, không làm treo VPS |
 
 ## Thiết lập chỉ lưu trong config.json
@@ -97,4 +97,4 @@ Hai biến này do Docker Compose đọc từ `.env`; dịch vụ không thấy 
 | `./secrets` (Docker: `/secrets`, chỉ đọc) | Tệp quyền Google và tệp khóa cho công cụ quản trị, thuộc người dùng 10001, quyền 600 |
 | `~/.config/mcp-gdrive-rag/` (quyền 0700) | Cách chạy thứ hai: `service.env` (quyền 0600) và `secrets/` (quyền 0700) |
 | `~/.mcp-gdrive-rag/` | Cách chạy thứ hai: môi trường Python `.venv` và bản chép tệp dịch vụ systemd; không cần sao lưu |
-| Nhật ký | Docker: `sudo docker compose logs gdrive-rag`; cách chạy thứ hai: `journalctl --user -u mcp-gdrive-rag`. Dịch vụ không ghi tệp nhật ký |
+| Nhật ký | Docker: `sudo docker compose logs gdrive-rag`, tối đa 3 tệp 10 MB (khối `logging` trong `compose.yaml`); cách chạy thứ hai: `journalctl --user -u mcp-gdrive-rag`, journald tự xóa bớt phần cũ. Dịch vụ không ghi tệp nhật ký, nên không dùng thư mục `~/.local/state/mcp-gdrive-rag` |

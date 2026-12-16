@@ -153,4 +153,6 @@ Những điều nên biết:
 
 ## Giới hạn của câu trả lời
 
+Mọi công cụ trả lời trong vài giây. Việc đọc nguồn luôn chạy nền (`sync_now` chỉ xin), nên một proxy hay đường hầm đặt phía trước, vốn cắt mỗi yêu cầu sau khoảng 100 giây, không cắt ngang việc gì.
+
 Mỗi câu trả lời được cắt bớt phần cuối (kết quả, đoạn văn, thư mục, tệp lỗi, tệp bị bỏ qua, mẫu quy tắc) cho đến khi vừa khoảng 56.000 ký tự, để không vượt quá khoảng 60.000 ký tự. Trường `truncated` hoặc `next_offset` cho biết còn phần sau.
